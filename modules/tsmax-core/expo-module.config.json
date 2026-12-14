@@ -1,0 +1,12 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["expo.modules.tsmaxcore.TsmaxCoreModule"],
+    "gradleAarProjects": [
+      {
+        "name": "tsmaxcore",
+        "aarFilePath": "android/libs/tsmaxcore.aar"
+      }
+    ]
+  }
+}

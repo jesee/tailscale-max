@@ -1,0 +1,8 @@
+{
+  "name": "tsmax-core",
+  "version": "0.1.0",
+  "description": "Tailscale Max unified Go core, Android VpnService, and Termux TerminalView Expo native module",
+  "main": "index.ts",
+  "types": "index.ts",
+  "private": true
+}
