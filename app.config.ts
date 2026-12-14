@@ -8,11 +8,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: 'tsmax',
   orientation: 'portrait',
   userInterfaceStyle: 'dark',
+  icon: './assets/icon.png',
   android: {
     package: 'com.tsmax.app',
     versionCode: 2,
     allowBackup: false,
+    icon: './assets/icon.png',
     adaptiveIcon: {
+      foregroundImage: './assets/adaptive-icon.png',
+      backgroundImage: './assets/adaptive-background.png',
+      monochromeImage: './assets/monochrome-icon.png',
       backgroundColor: '#0F172A',
     },
     permissions: [
