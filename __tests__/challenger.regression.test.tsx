@@ -709,10 +709,10 @@ describe('Challenger Regression Tests: Stores, RN UI & Android Native Contracts'
       expect(capturedTerminalViewProps.ctrlActive).toBe(false);
       expect(capturedTerminalViewProps.altActive).toBe(false);
 
-      // Re-arm CTRL+ALT and tap '|' -> dispatches with ctrl=true, alt=true, then clears
+      // Re-arm CTRL+ALT and long-press '/' (popup '|') -> dispatches with ctrl=true, alt=true, then clears
       await fireEvent.press(getByTestId('shortcut-CTRL'));
       await fireEvent.press(getByTestId('shortcut-ALT'));
-      await fireEvent.press(getByTestId('shortcut-pipe'));
+      await fireEvent(getByTestId('shortcut-slash'), 'longPress');
 
       await waitFor(() => {
         expect(mockNative.sendTerminalKey).toHaveBeenCalledWith('s-mod', '|', true, true);

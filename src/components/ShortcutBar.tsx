@@ -1,29 +1,51 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, monoFont } from '../theme';
 
-export interface ShortcutItem {
-  label: string;
+/**
+ * Termux-style extra keys row definition.
+ *
+ * Default layout mirrors Termux:
+ *   ESC  /  -  HOME  ↑  END  PGUP
+ *   TAB CTRL ALT  ←  ↓   →  PGDN
+ *
+ * Every key gets an equal-width cell so all keys fit on screen without
+ * horizontal scrolling. Long-press sends the optional popup symbol
+ * (shown as a small hint in the key corner), and arrow keys auto-repeat
+ * while held.
+ */
+export interface ExtraKey {
   key: string;
+  label: string;
   testId: string;
+  popup?: { key: string; label: string };
+  repeat?: boolean;
+  modifier?: 'CTRL' | 'ALT';
 }
 
-export const SHORTCUT_KEYS: ShortcutItem[] = [
-  { label: 'ESC', key: 'ESC', testId: 'shortcut-ESC' },
-  { label: 'TAB', key: 'TAB', testId: 'shortcut-TAB' },
-  { label: '↑', key: 'UP', testId: 'shortcut-UP' },
-  { label: '↓', key: 'DOWN', testId: 'shortcut-DOWN' },
-  { label: '←', key: 'LEFT', testId: 'shortcut-LEFT' },
-  { label: '→', key: 'RIGHT', testId: 'shortcut-RIGHT' },
-  { label: '/', key: '/', testId: 'shortcut-slash' },
-  { label: '-', key: '-', testId: 'shortcut-dash' },
-  { label: '|', key: '|', testId: 'shortcut-pipe' },
-  { label: '~', key: '~', testId: 'shortcut-tilde' },
-  { label: '_', key: '_', testId: 'shortcut-underscore' },
-  { label: ':', key: ':', testId: 'shortcut-colon' },
-  { label: '$', key: '$', testId: 'shortcut-dollar' },
-  { label: ';', key: ';', testId: 'shortcut-semicolon' },
+export const EXTRA_KEY_ROWS: ExtraKey[][] = [
+  [
+    { key: 'ESC', label: 'ESC', testId: 'shortcut-ESC' },
+    { key: '/', label: '/', testId: 'shortcut-slash', popup: { key: '|', label: '|' } },
+    { key: '-', label: '-', testId: 'shortcut-dash', popup: { key: '_', label: '_' } },
+    { key: 'HOME', label: 'HOME', testId: 'shortcut-HOME', popup: { key: '~', label: '~' } },
+    { key: 'UP', label: '↑', testId: 'shortcut-UP', repeat: true },
+    { key: 'END', label: 'END', testId: 'shortcut-END', popup: { key: '$', label: '$' } },
+    { key: 'PGUP', label: 'PGUP', testId: 'shortcut-PGUP', popup: { key: ':', label: ':' } },
+  ],
+  [
+    { key: 'TAB', label: 'TAB', testId: 'shortcut-TAB' },
+    { key: 'CTRL', label: 'CTRL', testId: 'shortcut-CTRL', modifier: 'CTRL' },
+    { key: 'ALT', label: 'ALT', testId: 'shortcut-ALT', modifier: 'ALT' },
+    { key: 'LEFT', label: '←', testId: 'shortcut-LEFT', repeat: true },
+    { key: 'DOWN', label: '↓', testId: 'shortcut-DOWN', repeat: true },
+    { key: 'RIGHT', label: '→', testId: 'shortcut-RIGHT', repeat: true },
+    { key: 'PGDN', label: 'PGDN', testId: 'shortcut-PGDN', popup: { key: ';', label: ';' } },
+  ],
 ];
+
+export const LONG_PRESS_DELAY_MS = 350;
+export const KEY_REPEAT_INTERVAL_MS = 60;
 
 export interface ShortcutBarProps {
   ctrlActive: boolean;
@@ -42,99 +64,165 @@ export const ShortcutBar: React.FC<ShortcutBarProps> = ({
   onToggleAlt,
   onSendKey,
 }) => {
+  const repeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const onSendKeyRef = useRef(onSendKey);
+  onSendKeyRef.current = onSendKey;
+
+  const stopRepeat = useCallback(() => {
+    if (repeatTimerRef.current) {
+      clearInterval(repeatTimerRef.current);
+      repeatTimerRef.current = null;
+    }
+  }, []);
+
+  const startRepeat = useCallback(
+    (key: string) => {
+      stopRepeat();
+      onSendKeyRef.current(key);
+      repeatTimerRef.current = setInterval(() => {
+        onSendKeyRef.current(key);
+      }, KEY_REPEAT_INTERVAL_MS);
+    },
+    [stopRepeat],
+  );
+
+  useEffect(() => stopRepeat, [stopRepeat]);
+
+  useEffect(() => {
+    if (disabled) {
+      stopRepeat();
+    }
+  }, [disabled, stopRepeat]);
+
+  const renderKey = (item: ExtraKey) => {
+    if (item.modifier) {
+      const active = item.modifier === 'CTRL' ? ctrlActive : altActive;
+      const onToggle = item.modifier === 'CTRL' ? onToggleCtrl : onToggleAlt;
+      return (
+        <Pressable
+          key={item.key}
+          style={({ pressed }) => [
+            styles.key,
+            pressed && styles.keyPressed,
+            active && styles.modifierActive,
+          ]}
+          onPress={onToggle}
+          disabled={disabled}
+          testID={item.testId}
+          accessibilityRole="button"
+          accessibilityLabel={item.key}
+          accessibilityState={{ selected: active }}
+        >
+          <Text
+            style={[styles.keyText, active && styles.modifierActiveText]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {item.label}
+          </Text>
+        </Pressable>
+      );
+    }
+
+    if (item.repeat) {
+      return (
+        <Pressable
+          key={item.key}
+          style={({ pressed }) => [styles.key, pressed && styles.keyPressed]}
+          onPress={() => onSendKey(item.key)}
+          onLongPress={() => startRepeat(item.key)}
+          onPressOut={stopRepeat}
+          delayLongPress={LONG_PRESS_DELAY_MS}
+          disabled={disabled}
+          testID={item.testId}
+          accessibilityRole="button"
+          accessibilityLabel={item.key}
+          accessibilityHint="Hold to repeat"
+        >
+          <Text style={[styles.keyText, styles.arrowText]} numberOfLines={1}>
+            {item.label}
+          </Text>
+        </Pressable>
+      );
+    }
+
+    return (
+      <Pressable
+        key={item.key}
+        style={({ pressed }) => [styles.key, pressed && styles.keyPressed]}
+        onPress={() => onSendKey(item.key)}
+        onLongPress={item.popup ? () => onSendKey(item.popup!.key) : undefined}
+        delayLongPress={LONG_PRESS_DELAY_MS}
+        disabled={disabled}
+        testID={item.testId}
+        accessibilityRole="button"
+        accessibilityLabel={item.key}
+        accessibilityHint={item.popup ? `Long press for ${item.popup.key}` : undefined}
+      >
+        {item.popup ? (
+          <Text style={styles.popupHint} testID={`${item.testId}-popup`}>
+            {item.popup.label}
+          </Text>
+        ) : null}
+        <Text style={styles.keyText} numberOfLines={1} adjustsFontSizeToFit>
+          {item.label}
+        </Text>
+      </Pressable>
+    );
+  };
+
   return (
     <View style={styles.bar} testID="shortcut-bar">
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="always"
-        contentContainerStyle={styles.scrollContent}
-      >
-        <Pressable
-          style={[styles.keyBtn, ctrlActive && styles.modifierActive]}
-          onPress={onToggleCtrl}
-          disabled={disabled}
-          testID="shortcut-CTRL"
-          accessibilityRole="button"
-          accessibilityState={{ selected: ctrlActive }}
-        >
-          <Text style={[styles.keyText, ctrlActive && styles.modifierActiveText]}>
-            CTRL
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={[styles.keyBtn, altActive && styles.modifierActive]}
-          onPress={onToggleAlt}
-          disabled={disabled}
-          testID="shortcut-ALT"
-          accessibilityRole="button"
-          accessibilityState={{ selected: altActive }}
-        >
-          <Text style={[styles.keyText, altActive && styles.modifierActiveText]}>
-            ALT
-          </Text>
-        </Pressable>
-
-        {SHORTCUT_KEYS.map((item) => (
-          <Pressable
-            key={item.key}
-            style={({ pressed }) => [
-              styles.keyBtn,
-              pressed && styles.keyPressed,
-            ]}
-            onPress={() => onSendKey(item.key)}
-            disabled={disabled}
-            testID={item.testId}
-            accessibilityRole="button"
-            accessibilityLabel={item.key}
-          >
-            <Text style={styles.keyText}>{item.label}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      {EXTRA_KEY_ROWS.map((row, rowIdx) => (
+        <View key={`row-${rowIdx}`} style={styles.row} testID={`shortcut-row-${rowIdx}`}>
+          {row.map(renderKey)}
+        </View>
+      ))}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   bar: {
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
+    backgroundColor: colors.terminalBg,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    paddingVertical: 6,
   },
-  scrollContent: {
+  row: {
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    gap: 6,
+    height: 40,
   },
-  keyBtn: {
-    minWidth: 38,
-    height: 34,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
+  key: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 2,
   },
   keyPressed: {
     backgroundColor: colors.surfacePressed,
   },
   modifierActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+    backgroundColor: colors.primaryBg,
   },
   keyText: {
     color: colors.text,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
     fontFamily: monoFont,
   },
+  arrowText: {
+    fontSize: 17,
+  },
   modifierActiveText: {
-    color: colors.bg,
+    color: colors.primary,
+    fontWeight: '800',
+  },
+  popupHint: {
+    position: 'absolute',
+    top: 2,
+    right: 5,
+    color: colors.textDim,
+    fontSize: 9,
+    fontFamily: monoFont,
   },
 });

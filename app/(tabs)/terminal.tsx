@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +15,7 @@ import { ShortcutBar } from '../../src/components/ShortcutBar';
 import { SshKeyManagerModal } from '../../src/components/SshKeyManagerModal';
 import { TerminalTabBar } from '../../src/components/TerminalTabBar';
 import { TsmaxTerminalView, type SshSessionTab } from '../../src/services/tsmaxCore';
+import { useKeyboardOverlap } from '../../src/hooks/useKeyboardOverlap';
 import {
   getActiveTunnelCount,
   usePortForwardStore,
@@ -36,6 +35,8 @@ export default function TerminalScreen() {
   const [cmModalOpen, setCmModalOpen] = useState(false);
   const [kmModalOpen, setKmModalOpen] = useState(false);
   const kmDeferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const terminalBodyRef = useRef<React.ComponentRef<typeof View>>(null);
+  const { keyboardOverlap, onContainerLayout } = useKeyboardOverlap(terminalBodyRef);
 
   useEffect(() => {
     return () => {
@@ -262,9 +263,11 @@ export default function TerminalScreen() {
         ) : null}
 
         {activeTab ? (
-          <KeyboardAvoidingView
-            style={styles.terminalBody}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          <View
+            ref={terminalBodyRef}
+            style={[styles.terminalBody, { paddingBottom: keyboardOverlap }]}
+            onLayout={onContainerLayout}
+            testID="terminal-body"
           >
             <View style={styles.nativeTerminalWrap}>
               <TsmaxTerminalView
@@ -284,7 +287,7 @@ export default function TerminalScreen() {
               onToggleAlt={terminal.toggleAlt}
               onSendKey={(key) => terminal.sendKey(key)}
             />
-          </KeyboardAvoidingView>
+          </View>
         ) : (
           <ScrollView contentContainerStyle={styles.emptyContainer} testID="terminal-empty-state">
             <Ionicons name="terminal-outline" size={44} color={colors.primary} />

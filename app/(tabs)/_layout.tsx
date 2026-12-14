@@ -38,6 +38,7 @@ export default function TabsLayout() {
         name="terminal"
         options={{
           title: 'Terminal',
+          tabBarHideOnKeyboard: true,
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="terminal-outline"
