@@ -289,6 +289,7 @@ export const SshKeyManagerModal: React.FC<SshKeyManagerModalProps> = ({
             style={styles.scroll}
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
           >
             {mode === 'list' ? (
               keys.length === 0 ? (
@@ -428,17 +429,6 @@ export const SshKeyManagerModal: React.FC<SshKeyManagerModalProps> = ({
                   secureTextEntry
                   testID="gen-key-passphrase-input"
                 />
-
-                <Pressable
-                  style={styles.primaryBtn}
-                  onPress={handleGenerate}
-                  disabled={busy}
-                  testID="gen-key-submit-btn"
-                >
-                  <Text style={styles.primaryBtnText}>
-                    {busy ? 'Generating...' : 'Generate Key'}
-                  </Text>
-                </Pressable>
               </View>
             ) : null}
 
@@ -496,6 +486,7 @@ export const SshKeyManagerModal: React.FC<SshKeyManagerModalProps> = ({
                   placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
                   placeholderTextColor={colors.textDim}
                   multiline
+                  scrollEnabled
                   autoCapitalize="none"
                   autoCorrect={false}
                   testID="import-key-pem-input"
@@ -511,20 +502,39 @@ export const SshKeyManagerModal: React.FC<SshKeyManagerModalProps> = ({
                   secureTextEntry
                   testID="import-key-passphrase-input"
                 />
-
-                <Pressable
-                  style={styles.primaryBtn}
-                  onPress={handleImport}
-                  disabled={busy}
-                  testID="import-key-submit-btn"
-                >
-                  <Text style={styles.primaryBtnText}>
-                    {busy ? 'Importing...' : 'Import Key'}
-                  </Text>
-                </Pressable>
               </View>
             ) : null}
           </ScrollView>
+
+          {mode === 'generate' ? (
+            <View style={styles.footer}>
+              <Pressable
+                style={styles.primaryBtn}
+                onPress={handleGenerate}
+                disabled={busy}
+                testID="gen-key-submit-btn"
+              >
+                <Text style={styles.primaryBtnText}>
+                  {busy ? 'Generating...' : 'Generate Key'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {mode === 'import' ? (
+            <View style={styles.footer}>
+              <Pressable
+                style={styles.primaryBtn}
+                onPress={handleImport}
+                disabled={busy}
+                testID="import-key-submit-btn"
+              >
+                <Text style={styles.primaryBtnText}>
+                  {busy ? 'Importing...' : 'Import Key'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -607,11 +617,17 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   scroll: {
-    maxHeight: 460,
+    flexGrow: 0,
+    flexShrink: 1,
   },
   scrollContent: {
     gap: 10,
-    paddingBottom: 16,
+    paddingBottom: 12,
+  },
+  footer: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 10,
   },
   emptyBox: {
     backgroundColor: colors.bg,
@@ -831,7 +847,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   pemInput: {
-    minHeight: 110,
+    minHeight: 96,
+    maxHeight: 150,
     textAlignVertical: 'top',
     fontFamily: monoFont,
     fontSize: 12,

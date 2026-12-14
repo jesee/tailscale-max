@@ -128,6 +128,9 @@ interface NativeTsmaxCoreModule extends EventEmitter<TsmaxCoreModuleEvents> {
   deleteTailnetProfile(profileId: string): Promise<void>;
   closeAllSshSessions(): Promise<void>;
   getSecuritySettings(): Promise<SecuritySettings | string>;
+  openNotificationSettings(): Promise<boolean>;
+  getAppPreferencesJson(): Promise<string>;
+  saveAppPreferencesJson(prefsJson: string): Promise<void>;
   setSecuritySettings(
     launchLockEnabled: boolean,
     keyProtectEnabled: boolean
@@ -507,6 +510,18 @@ export async function getSecuritySettings(): Promise<SecuritySettings> {
   return parseJsonOrValue<SecuritySettings>(result);
 }
 
+export async function openNotificationSettings(): Promise<boolean> {
+  return getNativeModule().openNotificationSettings();
+}
+
+export async function getAppPreferencesJson(): Promise<string> {
+  return getNativeModule().getAppPreferencesJson();
+}
+
+export async function saveAppPreferencesJson(prefsJson: string): Promise<void> {
+  return getNativeModule().saveAppPreferencesJson(prefsJson);
+}
+
 export async function setSecuritySettings(
   launchLockEnabled: boolean,
   keyProtectEnabled: boolean
@@ -636,6 +651,9 @@ export const TsmaxCoreModule = {
   deleteTailnetProfile,
   closeAllSshSessions,
   getSecuritySettings,
+  openNotificationSettings,
+  getAppPreferencesJson,
+  saveAppPreferencesJson,
   setSecuritySettings,
   authenticateBiometric,
   exportSshPrivateKey,

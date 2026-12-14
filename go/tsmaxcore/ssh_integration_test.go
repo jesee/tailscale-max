@@ -292,6 +292,9 @@ func TestSeparatedDialTimeoutAndClearedHandshakeDeadline(t *testing.T) {
 	if !strings.Contains(stFail.Detail, context.DeadlineExceeded.Error()) {
 		t.Fatalf("expected deadline exceeded from TCP dial, got %q", stFail.Detail)
 	}
+	if !strings.Contains(stFail.Detail, ErrTailscaleSSHUnavailable) || !strings.Contains(stFail.Detail, "sudo tailscale set --ssh") {
+		t.Fatalf("expected Tailscale SSH guidance in timeout error, got %q", stFail.Detail)
+	}
 
 	// Verify handshake deadline is cleared right after ssh.NewClientConn succeeds:
 	// Set short handshake deadline (120ms), connect, stay idle for 300ms -> still connected!

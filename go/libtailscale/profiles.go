@@ -4,6 +4,7 @@
 package libtailscale
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -118,6 +119,64 @@ func startProfileWithAuthKeyBackend(b authKeyBackend, controlURL, authKey string
 			}
 		}
 		return err
+	}
+	return nil
+}
+
+type interactiveLoginBackend interface {
+	Prefs() ipn.PrefsView
+	Start(opts ipn.Options) error
+	StartLoginInteractive(ctx context.Context) error
+}
+
+// BeginInteractiveLogin ensures the Tailscale backend is started with WantRunning=true
+// (and optional ControlURL) before initiating interactive OAuth login, so login works
+// directly from Stopped/NoState without requiring the user to toggle Tailscale on first.
+func BeginInteractiveLogin(controlURL string, applyControlURL bool) error {
+	var normalizedURL string
+	if applyControlURL || strings.TrimSpace(controlURL) != "" {
+		var err error
+		normalizedURL, err = ValidateControlURL(controlURL)
+		if err != nil {
+			return err
+		}
+	}
+
+	a := activeApp.Load()
+	if a == nil {
+		return fmt.Errorf("%s: libtailscale has not been started", ErrNotInitialized)
+	}
+	a.ready.Wait()
+	if a.backend == nil {
+		return fmt.Errorf("%s: tailscale backend is not initialized", ErrNotInitialized)
+	}
+	return beginInteractiveLoginBackend(context.Background(), a.backend, normalizedURL, applyControlURL)
+}
+
+func beginInteractiveLoginBackend(
+	ctx context.Context,
+	b interactiveLoginBackend,
+	controlURL string,
+	applyControlURL bool,
+) error {
+	var prefs *ipn.Prefs
+	if pv := b.Prefs(); pv.Valid() {
+		prefs = pv.AsStruct()
+	}
+	if prefs == nil {
+		prefs = ipn.NewPrefs()
+	}
+	if applyControlURL {
+		prefs.ControlURL = controlURL
+	}
+	prefs.WantRunning = true
+	prefs.LoggedOut = false
+
+	if err := b.Start(ipn.Options{UpdatePrefs: prefs}); err != nil {
+		return fmt.Errorf("start backend for login: %w", err)
+	}
+	if err := b.StartLoginInteractive(ctx); err != nil {
+		return fmt.Errorf("start interactive login: %w", err)
 	}
 	return nil
 }

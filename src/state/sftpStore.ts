@@ -27,6 +27,7 @@ import {
   type SshConnectionProfile,
   type SshSessionState,
 } from '../services/tsmaxCore';
+import { settingsActions } from './settingsStore';
 
 export const SFTP_TEXT_MAX_BYTES = 524288;
 
@@ -373,6 +374,14 @@ export const sftpActions = {
     state = nextState;
     emit();
 
+    if (state.state === 'connected') {
+      settingsActions.recordSuccessfulLogin(
+        state.host,
+        state.username,
+        undefined,
+        state.authMode,
+      );
+    }
     maybeAutoLoadInitialDir(connId, state.state);
     return connId;
   },
@@ -840,6 +849,14 @@ export const sftpActions = {
     }
     state = applyStateEvent(state, event);
     emit();
+    if (event.state === 'connected') {
+      settingsActions.recordSuccessfulLogin(
+        state.host,
+        state.username,
+        undefined,
+        state.authMode,
+      );
+    }
     maybeAutoLoadInitialDir(event.connId, event.state);
   },
 

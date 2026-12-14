@@ -25,6 +25,39 @@ import { useTailscaleStore } from '../../src/state/tailscaleStore';
 import { useTerminalStore } from '../../src/state/terminalStore';
 import { colors, monoFont } from '../../src/theme';
 
+function formatTerminalBannerMessage(tab: SshSessionTab): string {
+  const raw = (tab.detail ?? '').trim();
+  if (tab.state !== 'error') {
+    return raw || 'SSH session disconnected.';
+  }
+
+  const lower = raw.toLowerCase();
+  const isTimeout =
+    lower.includes('context deadline exceeded') ||
+    lower.includes('i/o timeout') ||
+    lower.includes('timed out');
+  const isRefused = lower.includes('connection refused');
+  const isNoneAuthRejected =
+    lower.includes('unable to authenticate') &&
+    lower.includes('attempted methods [none]');
+
+  if (tab.authMode === 'tailscale') {
+    if (isNoneAuthRejected) {
+      return `${tab.host} rejected keyless Tailscale SSH. Run "sudo tailscale set --ssh" on that server, or switch to Key/Password auth.`;
+    }
+    if (isRefused) {
+      return `Connection refused on ${tab.host}:${tab.port || 22}. Tailscale SSH may not be enabled — run "sudo tailscale set --ssh" on the server, or use Key/Password auth.`;
+    }
+    if (isTimeout || raw.includes('ERR_TAILSCALE_SSH_UNAVAILABLE')) {
+      return `Tailscale SSH timed out reaching ${tab.host}:${tab.port || 22}. Verify the server is online, enable Tailscale SSH ("sudo tailscale set --ssh") & check ACLs, or use Key/Password auth.`;
+    }
+  } else if (isTimeout) {
+    return `Connection to ${tab.host}:${tab.port || 22} timed out. Check that the server is online and sshd is listening on port ${tab.port || 22}.`;
+  }
+
+  return raw || 'SSH session encountered an error.';
+}
+
 export default function TerminalScreen() {
   const terminal = useTerminalStore();
   const tailscale = useTailscaleStore();
@@ -247,18 +280,36 @@ export default function TerminalScreen() {
                   : styles.sessionStatusText
               }
             >
-              {activeTab.detail ||
-                (activeTab.state === 'error'
-                  ? 'SSH session encountered an error.'
-                  : 'SSH session disconnected.')}
+              {formatTerminalBannerMessage(activeTab)}
             </Text>
-            <Pressable
-              style={styles.reconnectActionBtn}
-              onPress={() => handleReconnectTab(activeTab)}
-              testID="reconnect-tab-btn"
-            >
-              <Text style={styles.reconnectActionText}>Reconnect</Text>
-            </Pressable>
+            <View style={styles.bannerActions}>
+              {activeTab.state === 'error' && activeTab.authMode === 'tailscale' ? (
+                <Pressable
+                  style={styles.switchAuthBtn}
+                  onPress={() => {
+                    setCmModalOpen(true);
+                    terminal.openConnectModal({
+                      host: activeTab.host,
+                      port: activeTab.port || 22,
+                      username: activeTab.username,
+                      authMode: 'auto',
+                    });
+                  }}
+                  testID="switch-auth-tab-btn"
+                >
+                  <Text style={styles.switchAuthText}>Use Key/Pass</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                style={styles.reconnectActionBtn}
+                onPress={() => handleReconnectTab(activeTab)}
+                testID="reconnect-tab-btn"
+              >
+                <Text style={styles.reconnectActionText}>
+                  {activeTab.state === 'error' ? 'Retry' : 'Reconnect'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
 
@@ -507,6 +558,7 @@ const styles = StyleSheet.create({
   },
   sessionErrorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
@@ -518,6 +570,7 @@ const styles = StyleSheet.create({
   },
   sessionStatusRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
@@ -527,8 +580,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  bannerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  switchAuthBtn: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  switchAuthText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   sessionStatusText: {
     flex: 1,
+    minWidth: 200,
     color: colors.primary,
     fontSize: 12,
     fontWeight: '600',
@@ -546,6 +618,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     flex: 1,
+    minWidth: 200,
     color: colors.danger,
     fontSize: 12,
     fontWeight: '600',

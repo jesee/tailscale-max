@@ -1,4 +1,5 @@
 import React from 'react';
+import { Alert, PermissionsAndroid, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { SshConnectionProfile, TailscaleStatus } from 'tsmax-core';
 
@@ -76,6 +77,9 @@ jest.mock('tsmax-core', () => {
     savePortForwardRule: jest.fn(async () => []),
     deletePortForwardRule: jest.fn(async () => []),
     copyToClipboard: jest.fn(async () => {}),
+    getAppPreferencesJson: jest.fn(async () => '{}'),
+    saveAppPreferencesJson: jest.fn(async () => {}),
+    openNotificationSettings: jest.fn(async () => true),
     addListener: jest.fn(() => ({ remove: jest.fn() })),
   };
   return {
@@ -114,6 +118,9 @@ const mockNative = jest.requireMock('tsmax-core').TsmaxCoreModule as {
   listActivePortForwards: jest.Mock;
   listPortForwardRules: jest.Mock;
   savePortForwardRule: jest.Mock;
+  getAppPreferencesJson: jest.Mock;
+  saveAppPreferencesJson: jest.Mock;
+  openNotificationSettings: jest.Mock;
 };
 
 import * as Linking from 'expo-linking';
@@ -126,6 +133,7 @@ import { ConnectModal } from '../src/components/ConnectModal';
 import { NetworkingModeSwitch } from '../src/components/NetworkingModeSwitch';
 import { PortForwardModal } from '../src/components/PortForwardModal';
 import { ShortcutBar } from '../src/components/ShortcutBar';
+import { SshKeyManagerModal } from '../src/components/SshKeyManagerModal';
 import { getSettingsState, settingsActions } from '../src/state/settingsStore';
 import {
   getActiveTunnelCount,
@@ -133,7 +141,12 @@ import {
   portForwardActions,
 } from '../src/state/portForwardStore';
 import { getSftpState, sftpActions } from '../src/state/sftpStore';
-import { getTailscaleState, tailscaleActions } from '../src/state/tailscaleStore';
+import {
+  getTailscaleState,
+  isAllowedExternalUrl,
+  tailscaleActions,
+  validateControlUrl,
+} from '../src/state/tailscaleStore';
 import { getTerminalState, terminalActions } from '../src/state/terminalStore';
 
 function deferred<T>() {
@@ -843,6 +856,74 @@ describe('Challenger Regression Tests: Stores, RN UI & Android Native Contracts'
       await fireEvent.press(getByTestId('approve-check-mode-btn'));
       expect(onApprove).not.toHaveBeenCalled();
     });
+
+    it('accepts valid Tailscale and Headscale auth URLs even when global URL polyfill throws on hostname', async () => {
+      const originalUrl = globalThis.URL;
+      class BrokenReactNativeUrl {
+        protocol = 'https:';
+        get hostname(): string {
+          throw new TypeError('URL.hostname is not implemented');
+        }
+      }
+      (globalThis as unknown as { URL: unknown }).URL = BrokenReactNativeUrl;
+
+      try {
+        expect(isAllowedExternalUrl('https://login.tailscale.com/a/1234567890abcdef')).toBe(true);
+        expect(isAllowedExternalUrl('HTTPS://LOGIN.TAILSCALE.COM/a/abc?foo=1#frag')).toBe(true);
+        expect(isAllowedExternalUrl('http://10.0.0.5:8080/register')).toBe(true);
+        expect(isAllowedExternalUrl('https://[::1]:8443/login')).toBe(true);
+
+        expect(isAllowedExternalUrl('intent://evil#Intent;end')).toBe(false);
+        expect(isAllowedExternalUrl('javascript:alert(1)')).toBe(false);
+        expect(isAllowedExternalUrl('file:///etc/passwd')).toBe(false);
+        expect(isAllowedExternalUrl('https://user@')).toBe(false);
+        expect(isAllowedExternalUrl('https://evil.com\\@good.com')).toBe(false);
+        expect(isAllowedExternalUrl('https://host:99999/test')).toBe(false);
+        expect(isAllowedExternalUrl('https://bad host.example.com')).toBe(false);
+
+        expect(validateControlUrl('https://headscale.example.com/')).toEqual({
+          valid: true,
+          normalized: 'https://headscale.example.com',
+          error: null,
+        });
+
+        tailscaleActions.clearError();
+        await tailscaleActions.openAuthUrl('https://login.tailscale.com/a/deadbeef1234');
+        expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(
+          'https://login.tailscale.com/a/deadbeef1234',
+        );
+        expect(getTailscaleState().actionError).toBeNull();
+      } finally {
+        (globalThis as unknown as { URL: typeof URL }).URL = originalUrl;
+      }
+    });
+
+    it('treats literal "null" authUrl/controlUrl from native status as null so NodesScreen shows Sign In to Tailscale', async () => {
+      tailscaleActions.applyStatusUpdate({
+        backendState: 'NeedsLogin',
+        networkingMode: 'userspace',
+        vpnActive: false,
+        tailnetConnected: false,
+        authUrl: 'null',
+        selfNode: null,
+        tailnetName: null,
+        currentAccount: null,
+        controlUrl: 'null',
+        customControlUrls: [],
+        exitNodeId: null,
+        peers: [],
+        profiles: [],
+        error: null,
+      });
+
+      expect(getTailscaleState().status.authUrl).toBeNull();
+      expect(getTailscaleState().status.controlUrl).toBeNull();
+
+      const { getByTestId, queryByTestId } = await render(<NodesScreen />);
+      expect(getByTestId('interactive-login-btn')).toHaveTextContent(/Sign In to Tailscale/);
+      expect(queryByTestId('nodes-control-url')).toBeNull();
+      expect(getTailscaleState().actionError).toBeNull();
+    });
   });
 
   describe('settingsStore numeric boundary validation', () => {
@@ -1088,6 +1169,127 @@ describe('Challenger Regression Tests: Stores, RN UI & Android Native Contracts'
         expect(mockNative.savePortForwardRule).toHaveBeenCalled();
       });
       expect(queryByTestId('pf-modal-error')).toBeNull();
+    });
+  });
+
+  describe('User-reported UX fixes: fontSize default/persistence, notification retry, Tailscale SSH error guidance & key import scroll', () => {
+    it('defaults fontSize to 10 and preserves user fontSize changes across delayed loadPreferences hydration', async () => {
+      expect(getSettingsState().fontSize).toBe(10);
+
+      const loadDeferred = deferred<string>();
+      mockNative.getAppPreferencesJson.mockReturnValueOnce(loadDeferred.promise);
+      const loadPromise = settingsActions.loadPreferences();
+
+      // User changes font size before async load finishes -> must persist and not be overwritten by old saved fontSize 14.
+      settingsActions.setFontSize(12);
+      expect(getSettingsState().fontSize).toBe(12);
+      expect(mockNative.saveAppPreferencesJson).toHaveBeenCalledWith(
+        expect.stringContaining('"fontSize":12'),
+      );
+
+      loadDeferred.resolve(JSON.stringify({ fontSize: 14, defaultUsername: 'ubuntu' }));
+      await loadPromise;
+
+      expect(getSettingsState().fontSize).toBe(12);
+      expect(getSettingsState().defaultUsername).toBe('ubuntu');
+    });
+
+    it('offers Open Settings via openNotificationSettings when Android blocks Check / Allow notification prompt', async () => {
+      const origOsDesc = Object.getOwnPropertyDescriptor(Platform, 'OS');
+      const origVerDesc = Object.getOwnPropertyDescriptor(Platform, 'Version');
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      Object.defineProperty(Platform, 'Version', { value: 34, configurable: true });
+      const checkSpy = jest
+        .spyOn(PermissionsAndroid, 'check')
+        .mockResolvedValue(false);
+      const reqSpy = jest
+        .spyOn(PermissionsAndroid, 'request')
+        .mockResolvedValue(PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN);
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+        const openBtn = buttons?.find((b) => b.text === 'Open Settings');
+        openBtn?.onPress?.();
+      });
+
+      try {
+        const { getByTestId } = await render(<SettingsScreen />);
+        await fireEvent.press(getByTestId('settings-check-notifications-btn'));
+
+        await waitFor(() => {
+          expect(alertSpy).toHaveBeenCalledWith(
+            'Notification Permission Disabled',
+            expect.stringMatching(/system notification settings/i),
+            expect.any(Array),
+          );
+          expect(mockNative.openNotificationSettings).toHaveBeenCalledTimes(1);
+        });
+      } finally {
+        if (origOsDesc) Object.defineProperty(Platform, 'OS', origOsDesc);
+        if (origVerDesc) Object.defineProperty(Platform, 'Version', origVerDesc);
+        checkSpy.mockRestore();
+        reqSpy.mockRestore();
+        alertSpy.mockRestore();
+      }
+    });
+
+    it('shows actionable Tailscale SSH guidance, Retry (not Reconnect), and Use Key/Pass when Tailscale SSH times out', async () => {
+      mockNative.connectSsh.mockResolvedValueOnce('sess-ts-timeout');
+      await terminalActions.openSession({
+        host: 'server.ts.net',
+        port: 22,
+        username: 'ubuntu',
+        authMode: 'tailscale',
+      });
+      await act(async () => {
+        terminalActions.handleStateChanged({
+          sessionId: 'sess-ts-timeout',
+          state: 'error',
+          detail: 'context deadline exceeded',
+        });
+      });
+
+      const { getByTestId } = await render(<TerminalScreen />);
+      const banner = getByTestId('session-error-banner');
+      expect(banner).toHaveTextContent(/sudo tailscale set --ssh/);
+      expect(banner).not.toHaveTextContent(/context deadline exceeded/i);
+      expect(getByTestId('reconnect-tab-btn')).toHaveTextContent('Retry');
+
+      await fireEvent.press(getByTestId('switch-auth-tab-btn'));
+      expect(getTerminalState().connectModalOpen).toBe(true);
+      expect(getTerminalState().connectModalPrefill).toEqual(
+        expect.objectContaining({
+          host: 'server.ts.net',
+          username: 'ubuntu',
+          authMode: 'auto',
+        }),
+      );
+    });
+
+    it('caps private key TextInput height and keeps Import Key submit button reachable in footer for long RSA keys', async () => {
+      const longPemLines = [
+        '-----BEGIN RSA PRIVATE KEY-----',
+        ...Array.from({ length: 50 }, (_, i) => `MIIEowIBAAKCAQEAline${String(i).padStart(2, '0')}AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`),
+        '-----END RSA PRIVATE KEY-----',
+      ].join('\n');
+
+      const { getByTestId } = await render(
+        <SshKeyManagerModal
+          visible
+          keys={[]}
+          onClose={jest.fn()}
+          onGenerateKey={jest.fn()}
+          onImportKey={jest.fn()}
+          onDeleteKey={jest.fn()}
+        />,
+      );
+
+      await fireEvent.press(getByTestId('key-tab-import'));
+      const pemInput = getByTestId('import-key-pem-input');
+      await fireEvent.changeText(pemInput, longPemLines);
+
+      const flatStyle = StyleSheet.flatten(pemInput.props.style);
+      expect(flatStyle.maxHeight).toBeLessThanOrEqual(160);
+      expect(pemInput.props.scrollEnabled).toBe(true);
+      expect(getByTestId('import-key-submit-btn')).toBeTruthy();
     });
   });
 });

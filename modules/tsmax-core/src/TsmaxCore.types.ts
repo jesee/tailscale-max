@@ -30,6 +30,8 @@ export interface TailscalePeer {
   exitNodeOption: boolean;
   sshHostKeys: string[];
   tags: string[];
+  curAddr?: string;
+  endpoints?: string[];
 }
 
 export interface TailscaleStatus {

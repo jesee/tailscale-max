@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import * as TsmaxCorePkg from 'tsmax-core';
 import type {
   BackupExportOptions,
@@ -195,6 +195,9 @@ interface NativeApi {
   deleteTailnetProfile(profileId: string): Promise<void>;
   closeAllSshSessions(): Promise<void>;
   getSecuritySettings(): Promise<SecuritySettings | string>;
+  openNotificationSettings?: () => Promise<boolean>;
+  getAppPreferencesJson?: () => Promise<string>;
+  saveAppPreferencesJson?: (prefsJson: string) => Promise<void>;
   setSecuritySettings(
     launchLockEnabled: boolean,
     keyProtectEnabled: boolean,
@@ -557,6 +560,21 @@ export async function getSecuritySettings(): Promise<SecuritySettings> {
   return parseJsonIfNeeded<SecuritySettings>(result);
 }
 
+export async function getAppPreferencesJson(): Promise<string> {
+  const mod = getNativeModule();
+  if (typeof mod.getAppPreferencesJson === 'function') {
+    return mod.getAppPreferencesJson();
+  }
+  return '{}';
+}
+
+export async function saveAppPreferencesJson(prefsJson: string): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.saveAppPreferencesJson === 'function') {
+    return mod.saveAppPreferencesJson(prefsJson);
+  }
+}
+
 export async function setSecuritySettings(
   launchLockEnabled: boolean,
   keyProtectEnabled: boolean,
@@ -699,7 +717,32 @@ export function addTaildropTransferListener(
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'not_required';
 
-export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
+export interface NotificationPermissionResult {
+  status: NotificationPermissionState;
+  blocked: boolean;
+}
+
+export async function openNotificationSettings(): Promise<boolean> {
+  try {
+    const mod = getNativeModule();
+    if (typeof mod.openNotificationSettings === 'function') {
+      const opened = await mod.openNotificationSettings();
+      if (opened) {
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to Linking.openSettings below
+  }
+  try {
+    await Linking.openSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function checkNotificationPermission(): Promise<NotificationPermissionState> {
   if (Platform.OS !== 'android') {
     return 'not_required';
   }
@@ -710,16 +753,41 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   if (Number.isNaN(sdkInt) || sdkInt < 33) {
     return 'not_required';
   }
+  const permission =
+    PermissionsAndroid?.PERMISSIONS?.POST_NOTIFICATIONS ??
+    ('android.permission.POST_NOTIFICATIONS' as const);
+  try {
+    const granted = await PermissionsAndroid.check(permission);
+    return granted ? 'granted' : 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+export async function requestNotificationPermissionDetailed(): Promise<NotificationPermissionResult> {
+  if (Platform.OS !== 'android') {
+    return { status: 'not_required', blocked: false };
+  }
+  const sdkInt =
+    typeof Platform.Version === 'number'
+      ? Platform.Version
+      : parseInt(String(Platform.Version), 10);
+  if (Number.isNaN(sdkInt) || sdkInt < 33) {
+    return { status: 'not_required', blocked: false };
+  }
 
   const permission =
-    PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS ??
+    PermissionsAndroid?.PERMISSIONS?.POST_NOTIFICATIONS ??
     ('android.permission.POST_NOTIFICATIONS' as const);
+  const grantedResult = PermissionsAndroid?.RESULTS?.GRANTED ?? 'granted';
+  const neverAskResult = PermissionsAndroid?.RESULTS?.NEVER_ASK_AGAIN ?? 'never_ask_again';
 
   try {
     const alreadyGranted = await PermissionsAndroid.check(permission);
     if (alreadyGranted) {
-      return 'granted';
+      return { status: 'granted', blocked: false };
     }
+    const startedAt = Date.now();
     const result = await PermissionsAndroid.request(permission, {
       title: 'Tailscale Max Notification',
       message:
@@ -727,8 +795,20 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
       buttonPositive: 'Allow',
       buttonNegative: 'Not Now',
     });
-    return result === PermissionsAndroid.RESULTS.GRANTED ? 'granted' : 'denied';
+    const elapsedMs = Date.now() - startedAt;
+    if (result === grantedResult) {
+      return { status: 'granted', blocked: false };
+    }
+    // On Android 13+ / HyperOS, after denial Android suppresses the prompt and immediately
+    // returns NEVER_ASK_AGAIN (or DENIED within milliseconds without showing any dialog).
+    const blocked = result === neverAskResult || elapsedMs < 200;
+    return { status: 'denied', blocked };
   } catch {
-    return 'denied';
+    return { status: 'denied', blocked: false };
   }
+}
+
+export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
+  const res = await requestNotificationPermissionDetailed();
+  return res.status;
 }

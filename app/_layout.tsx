@@ -20,6 +20,7 @@ import {
 } from '../src/services/tsmaxCore';
 import { portForwardActions } from '../src/state/portForwardStore';
 import { getSecurityState, securityActions } from '../src/state/securityStore';
+import { settingsActions } from '../src/state/settingsStore';
 import { sftpActions } from '../src/state/sftpStore';
 import { taildropActions } from '../src/state/taildropStore';
 import { tailscaleActions } from '../src/state/tailscaleStore';
@@ -83,6 +84,7 @@ export default function RootLayout() {
     });
 
     tailscaleActions.init().catch(() => {});
+    settingsActions.loadPreferences().catch(() => {});
     terminalActions.loadKeysAndProfiles().catch(() => {});
     portForwardActions.loadRules().catch(() => {});
     portForwardActions.refreshActiveStatuses().catch(() => {});

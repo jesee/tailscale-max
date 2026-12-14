@@ -2,8 +2,10 @@ package tsmaxcore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -182,6 +184,54 @@ func (m *sshManager) buildSSHClientConfig(
 	return clientCfg, nil
 }
 
+func formatSSHDialOrHandshakeError(cfg SSHConnectConfig, hostPort string, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	// Preserve structured errors such as host key mismatch or key/password codes.
+	if strings.Contains(msg, "ERR_") {
+		return err
+	}
+
+	lower := strings.ToLower(msg)
+	isTimeout := errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, os.ErrDeadlineExceeded) ||
+		strings.Contains(lower, "context deadline exceeded") ||
+		strings.Contains(lower, "i/o timeout")
+	isRefused := strings.Contains(lower, "connection refused")
+	isNoneAuthRejected := strings.Contains(lower, "unable to authenticate") &&
+		strings.Contains(lower, "attempted methods [none]")
+
+	if cfg.AuthMode == AuthModeTailscale {
+		switch {
+		case isNoneAuthRejected:
+			return fmt.Errorf(
+				"%s: %s rejected Tailscale SSH (%w). Run \"sudo tailscale set --ssh\" on the host or switch to Key/Password SSH.",
+				ErrTailscaleSSHUnavailable,
+				hostPort,
+				err,
+			)
+		case isRefused:
+			return fmt.Errorf(
+				"%s: connection refused on %s (%w). Enable Tailscale SSH on the host (sudo tailscale set --ssh) or switch to Key/Password SSH.",
+				ErrTailscaleSSHUnavailable,
+				hostPort,
+				err,
+			)
+		case isTimeout:
+			return fmt.Errorf(
+				"%s: Tailscale SSH connection to %s timed out (%w). Verify the host is online, run \"sudo tailscale set --ssh\" on it, and check Tailscale ACLs.",
+				ErrTailscaleSSHUnavailable,
+				hostPort,
+				err,
+			)
+		}
+	}
+
+	return err
+}
+
 func (m *sshManager) dialAndHandshake(
 	ctx context.Context,
 	cfg SSHConnectConfig,
@@ -202,7 +252,7 @@ func (m *sshManager) dialAndHandshake(
 
 	rawConn, err := dialFn(dialCtx, "tcp", hostPort)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, formatSSHDialOrHandshakeError(cfg, hostPort, err)
 	}
 
 	// Ensure handshake aborts promptly if parent context is cancelled (e.g., CloseSession).
@@ -226,7 +276,7 @@ func (m *sshManager) dialAndHandshake(
 	close(handshakeDone)
 	if err != nil {
 		_ = rawConn.Close()
-		return nil, nil, err
+		return nil, nil, formatSSHDialOrHandshakeError(cfg, hostPort, err)
 	}
 
 	// Clear handshake deadline immediately after ssh.NewClientConn succeeds.

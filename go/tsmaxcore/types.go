@@ -34,6 +34,7 @@ const (
 	ErrKeyWrongPassphrase     = "ERR_KEY_WRONG_PASSPHRASE"
 	ErrKeyUnsupportedAlgo     = "ERR_KEY_UNSUPPORTED_ALGORITHM"
 	ErrKeyNotFound            = "ERR_KEY_NOT_FOUND"
+	ErrTailscaleSSHUnavailable = "ERR_TAILSCALE_SSH_UNAVAILABLE"
 )
 
 // SSHEventCallback is implemented in Kotlin and passed to InitSSHManager.

@@ -17,6 +17,7 @@ import {
   type SavedPortForwardRule,
   type SshAuthMode,
 } from '../services/tsmaxCore';
+import { settingsActions } from './settingsStore';
 
 export const ACTIVE_PORT_FORWARD_STATES: ReadonlySet<PortForwardRuntimeState> = new Set([
   'starting',
@@ -75,6 +76,10 @@ const initialState: PortForwardStoreState = {
 let state: PortForwardStoreState = { ...initialState };
 const listeners = new Set<() => void>();
 const statusSeqByRuleId = new Map<string, number>();
+const startedRuleTargets = new Map<
+  string,
+  { sshHost: string; sshUsername: string; authMode?: SshAuthMode }
+>();
 
 function emit() {
   for (const listener of listeners) {
@@ -303,6 +308,12 @@ export const portForwardActions = {
       throw err;
     }
 
+    startedRuleTargets.set(ruleId, {
+      sshHost: config.sshHost,
+      sshUsername: config.sshUsername,
+      authMode: config.authMode,
+    });
+
     const seqAfter = statusSeqByRuleId.get(ruleId) ?? 0;
     const existing = state.statuses[ruleId];
     if (
@@ -418,6 +429,19 @@ export const portForwardActions = {
       },
       authPrompts: nextAuthPrompts,
     });
+    if (status.state === 'active') {
+      const target =
+        startedRuleTargets.get(status.ruleId) ??
+        state.rules.find((r) => r.id === status.ruleId);
+      if (target) {
+        settingsActions.recordSuccessfulLogin(
+          target.sshHost,
+          target.sshUsername,
+          undefined,
+          target.authMode,
+        );
+      }
+    }
   },
 
   handleAuthPrompt(event: PortForwardAuthPromptEvent): void {
@@ -521,6 +545,7 @@ export const portForwardActions = {
 
   reset(): void {
     statusSeqByRuleId.clear();
+    startedRuleTargets.clear();
     state = {
       ...initialState,
       rules: [],

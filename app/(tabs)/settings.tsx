@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,7 +19,9 @@ import { NetworkingModeSwitch } from '../../src/components/NetworkingModeSwitch'
 import { SshKeyManagerModal } from '../../src/components/SshKeyManagerModal';
 import { TailnetSwitcherModal } from '../../src/components/TailnetSwitcherModal';
 import {
-  requestNotificationPermission,
+  checkNotificationPermission,
+  openNotificationSettings,
+  requestNotificationPermissionDetailed,
   type SecuritySettings,
 } from '../../src/services/tsmaxCore';
 import { useSecurityStore } from '../../src/state/securityStore';
@@ -79,7 +83,23 @@ export default function SettingsScreen() {
     if (!security.settings && !security.loading) {
       void security.loadSettings();
     }
+    const syncPermission = async () => {
+      const current = await checkNotificationPermission();
+      settings.setNotificationPermission(current);
+      if (current === 'granted' || current === 'not_required') {
+        tailscale.dismissNotificationBanner();
+      }
+    };
+    void syncPermission();
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void syncPermission();
+      }
+    });
+
     return () => {
+      sub.remove();
       if (kmDeferTimerRef.current) {
         clearTimeout(kmDeferTimerRef.current);
       }
@@ -101,8 +121,28 @@ export default function SettingsScreen() {
   const biometricSummary = getBiometricStatusSummary(security.settings);
 
   const handleRecheckNotificationPermission = async () => {
-    const res = await requestNotificationPermission();
-    settings.setNotificationPermission(res);
+    const previouslyDenied = settings.notificationPermission === 'denied';
+    const res = await requestNotificationPermissionDetailed();
+    settings.setNotificationPermission(res.status);
+    if (res.status === 'granted' || res.status === 'not_required') {
+      tailscale.dismissNotificationBanner();
+      return;
+    }
+    if (res.blocked || previouslyDenied) {
+      Alert.alert(
+        'Notification Permission Disabled',
+        'Android blocked the notification prompt after denial. Open system notification settings to enable notifications for Tailscale Max.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Open Settings',
+            onPress: () => {
+              void openNotificationSettings();
+            },
+          },
+        ],
+      );
+    }
   };
 
   return (
@@ -205,7 +245,10 @@ export default function SettingsScreen() {
 
             <View style={styles.divider} />
 
-            <Text style={styles.rowLabel}>Default SSH Username</Text>
+            <Text style={styles.rowLabel}>New Node Default Username</Text>
+            <Text style={styles.rowSub}>
+              Fallback prefill for new devices only. Each node remembers its last successful username automatically.
+            </Text>
             <TextInput
               style={styles.input}
               value={settings.defaultUsername}

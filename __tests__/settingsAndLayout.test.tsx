@@ -295,10 +295,13 @@ describe('Settings, Files, Layouts & Modal Resilience', () => {
     tailscaleActions.applyStatusUpdate(buildStatus());
     const { getByTestId } = await render(<SettingsScreen />);
 
+    expect(getSettingsState().fontSize).toBe(10);
     await fireEvent.press(getByTestId('font-size-plus'));
-    expect(getSettingsState().fontSize).toBe(15);
+    expect(getSettingsState().fontSize).toBe(11);
     await fireEvent.press(getByTestId('font-size-minus'));
-    expect(getSettingsState().fontSize).toBe(14);
+    expect(getSettingsState().fontSize).toBe(10);
+    await fireEvent.press(getByTestId('font-size-minus'));
+    expect(getSettingsState().fontSize).toBe(10);
 
     await fireEvent.press(getByTestId('keepalive-opt-30'));
     expect(getSettingsState().defaultKeepaliveSec).toBe(30);

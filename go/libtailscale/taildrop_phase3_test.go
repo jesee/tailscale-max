@@ -626,7 +626,56 @@ func (f *fakeAuthKeyBackend) Prefs() ipn.PrefsView {
 
 func (f *fakeAuthKeyBackend) Start(opts ipn.Options) error {
 	f.startOpts = append(f.startOpts, opts)
+	if f.startErr == nil && opts.UpdatePrefs != nil {
+		f.prefs = opts.UpdatePrefs.Clone()
+	}
 	return f.startErr
+}
+
+type fakeInteractiveLoginBackend struct {
+	fakeAuthKeyBackend
+	loginCalls int
+	loginErr   error
+}
+
+func (f *fakeInteractiveLoginBackend) StartLoginInteractive(_ context.Context) error {
+	f.loginCalls++
+	return f.loginErr
+}
+
+func TestBeginInteractiveLoginStartsStoppedBackendAndAppliesControlURL(t *testing.T) {
+	p := ipn.NewPrefs()
+	p.WantRunning = false
+	p.LoggedOut = true
+	p.ControlURL = "https://old-hs.example.com"
+
+	fb := &fakeInteractiveLoginBackend{
+		fakeAuthKeyBackend: fakeAuthKeyBackend{prefs: p},
+	}
+
+	// Custom ControlURL with applyControlURL=true updates prefs, sets WantRunning=true,
+	// clears LoggedOut, calls Start, and calls StartLoginInteractive.
+	if err := beginInteractiveLoginBackend(context.Background(), fb, "https://hs.example.com", true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(fb.startOpts) != 1 || fb.loginCalls != 1 {
+		t.Fatalf("expected 1 Start and 1 StartLoginInteractive, got start=%d login=%d", len(fb.startOpts), fb.loginCalls)
+	}
+	up := fb.startOpts[0].UpdatePrefs
+	if up == nil || !up.WantRunning || up.LoggedOut || up.ControlURL != "https://hs.example.com" {
+		t.Fatalf("unexpected prefs passed to Start: %+v", up)
+	}
+
+	// Subsequent call with applyControlURL=false preserves existing ControlURL.
+	if err := beginInteractiveLoginBackend(context.Background(), fb, "", false); err != nil {
+		t.Fatalf("unexpected error on second login: %v", err)
+	}
+	if len(fb.startOpts) != 2 || fb.loginCalls != 2 {
+		t.Fatalf("expected 2 Start and 2 StartLoginInteractive, got start=%d login=%d", len(fb.startOpts), fb.loginCalls)
+	}
+	if fb.startOpts[1].UpdatePrefs.ControlURL != "https://hs.example.com" {
+		t.Fatalf("expected ControlURL preserved when applyControlURL=false, got %q", fb.startOpts[1].UpdatePrefs.ControlURL)
+	}
 }
 
 func TestStartProfileWithAuthKeyValidationAndRollback(t *testing.T) {

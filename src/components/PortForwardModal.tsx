@@ -34,10 +34,12 @@ import {
   type PortForwardModalPrefill,
 } from '../state/portForwardStore';
 import { useSettingsStore } from '../state/settingsStore';
-import { isAllowedExternalUrl } from '../state/tailscaleStore';
+import { isAllowedExternalUrl, useTailscaleStore } from '../state/tailscaleStore';
 import { useTerminalStore } from '../state/terminalStore';
 import { colors, monoFont } from '../theme';
+import { buildUsernameQuickChips, resolveNodeUsername } from '../utils/nodeUsername';
 import { CheckModeBanner } from './CheckModeBanner';
+import { UsernameQuickChips } from './UsernameQuickChips';
 
 export interface PortForwardModalProps {
   visible?: boolean;
@@ -110,6 +112,7 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
   const pfStore = usePortForwardStore();
   const terminalStore = useTerminalStore();
   const settingsStore = useSettingsStore();
+  const tailscaleStore = useTailscaleStore();
 
   const visible = props.visible ?? pfStore.modalOpen;
   const prefill = props.prefill !== undefined ? props.prefill : pfStore.modalPrefill;
@@ -132,6 +135,7 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
   const [sshHost, setSshHost] = useState('');
   const [sshPortText, setSshPortText] = useState('22');
   const [sshUsername, setSshUsername] = useState(defaultUsername.trim() || 'root');
+  const [usernameTouched, setUsernameTouched] = useState(false);
   const [authMode, setAuthMode] = useState<SshAuthMode>('tailscale');
   const [selectedProfileId, setSelectedProfileId] = useState<string | undefined>(undefined);
   const [password, setPassword] = useState('');
@@ -162,6 +166,7 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
     setSshHost(rule.sshHost);
     setSshPortText(String(rule.sshPort || 22));
     setSshUsername(rule.sshUsername);
+    setUsernameTouched(true);
     setAuthMode(rule.authMode);
     setSelectedProfileId(rule.profileId);
     setSelectedKeyId(rule.keyId);
@@ -182,9 +187,19 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
     setEditingRuleId(null);
     setDirection(nextPrefill?.direction ?? 'local');
     setRuleName('');
-    setSshHost(nextPrefill?.sshHost ?? '');
+    const initialHost = nextPrefill?.sshHost ?? '';
+    const resolvedUser = nextPrefill?.sshUsername?.trim()
+      ? nextPrefill.sshUsername.trim()
+      : resolveNodeUsername({
+          host: initialHost,
+          nodeUsernames: settingsStore.nodeUsernames,
+          defaultUsername,
+          peers: tailscaleStore.status.peers,
+        });
+    setSshHost(initialHost);
     setSshPortText(String(nextPrefill?.sshPort ?? 22));
-    setSshUsername((nextPrefill?.sshUsername ?? defaultUsername).trim() || 'root');
+    setSshUsername(resolvedUser);
+    setUsernameTouched(Boolean(nextPrefill?.sshUsername?.trim()));
     setAuthMode(nextPrefill?.authMode ?? 'tailscale');
     setSelectedProfileId(nextPrefill?.profileId);
     setSelectedKeyId(nextPrefill?.keyId ?? sshKeys[0]?.id);
@@ -234,6 +249,41 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
     [sshKeys, selectedKeyId],
   );
 
+  const usernameCandidates = useMemo(
+    () =>
+      buildUsernameQuickChips({
+        host: sshHost,
+        nodeUsernames: settingsStore.nodeUsernames,
+        usernameHistory: settingsStore.usernameHistory,
+        profiles,
+        defaultUsername,
+        peers: tailscaleStore.status.peers,
+      }),
+    [
+      sshHost,
+      settingsStore.nodeUsernames,
+      settingsStore.usernameHistory,
+      profiles,
+      defaultUsername,
+      tailscaleStore.status.peers,
+    ],
+  );
+
+  const handleSshHostChange = (nextHost: string) => {
+    setSshHost(nextHost);
+    if (!editingRuleId && !selectedProfileId && !usernameTouched && nextHost.trim()) {
+      const remembered = resolveNodeUsername({
+        host: nextHost,
+        nodeUsernames: settingsStore.nodeUsernames,
+        defaultUsername,
+        peers: tailscaleStore.status.peers,
+      });
+      if (remembered) {
+        setSshUsername(remembered);
+      }
+    }
+  };
+
   const activeCount = useMemo(() => getActiveTunnelCount(statuses), [statuses]);
 
   const adHocStatuses = useMemo(() => {
@@ -273,6 +323,7 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
     setSshHost(prof.host);
     setSshPortText(String(prof.port || 22));
     setSshUsername(prof.username);
+    setUsernameTouched(true);
     setAuthMode(prof.authMode);
     setSelectedKeyId(prof.keyId);
     setKeepaliveText(String(prof.keepaliveIntervalSec));
@@ -1163,7 +1214,7 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
                     <TextInput
                       style={[styles.input, { fontFamily: monoFont }]}
                       value={sshHost}
-                      onChangeText={setSshHost}
+                      onChangeText={handleSshHostChange}
                       placeholder="100.64.0.12 or server.ts.net"
                       placeholderTextColor={colors.textDim}
                       autoCapitalize="none"
@@ -1189,12 +1240,24 @@ export const PortForwardModal: React.FC<PortForwardModalProps> = (props) => {
                 <TextInput
                   style={styles.input}
                   value={sshUsername}
-                  onChangeText={setSshUsername}
+                  onChangeText={(val) => {
+                    setSshUsername(val);
+                    setUsernameTouched(true);
+                  }}
                   placeholder="root"
                   placeholderTextColor={colors.textDim}
                   autoCapitalize="none"
                   autoCorrect={false}
                   testID="pf-ssh-username-input"
+                />
+                <UsernameQuickChips
+                  value={sshUsername}
+                  candidates={usernameCandidates}
+                  onSelect={(u) => {
+                    setSshUsername(u);
+                    setUsernameTouched(true);
+                  }}
+                  testIdPrefix="pf-user-chip"
                 />
 
                 {authMode === 'password' || authMode === 'auto' ? (

@@ -26,6 +26,7 @@ import { getSettingsState, settingsActions } from './settingsStore';
 import { sftpActions } from './sftpStore';
 import { taildropActions } from './taildropStore';
 import { terminalActions } from './terminalStore';
+import { enrichPeersWithCachedEndpoints } from '../utils/peerEndpoints';
 
 export const DEFAULT_CONTROL_URL = 'https://controlplane.tailscale.com';
 
@@ -33,6 +34,118 @@ export interface ControlUrlValidationResult {
   valid: boolean;
   normalized: string;
   error: string | null;
+}
+
+export interface ParsedHttpUrl {
+  protocol: 'http:' | 'https:';
+  hostname: string;
+  port: string;
+}
+
+/**
+ * Parses http:// and https:// URLs without relying on global.URL,
+ * avoiding React Native / Hermes URL polyfill discrepancies where
+ * `URL.hostname` or Unicode regexes can fail at runtime.
+ */
+function parseHttpUrlStrict(rawUrl: string): ParsedHttpUrl | null {
+  if (typeof rawUrl !== 'string') {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+
+  const schemeMatch = /^(https?):\/\/(.+)$/i.exec(trimmed);
+  if (!schemeMatch) {
+    return null;
+  }
+
+  const protocol = `${schemeMatch[1].toLowerCase()}:` as 'http:' | 'https:';
+  const rest = schemeMatch[2];
+  const delimIdx = rest.search(/[/?#]/);
+  const authority = delimIdx === -1 ? rest : rest.slice(0, delimIdx);
+
+  if (!authority || authority.includes('\\')) {
+    return null;
+  }
+
+  let hostPort = authority;
+  const atIdx = authority.indexOf('@');
+  if (atIdx !== -1) {
+    if (authority.indexOf('@', atIdx + 1) !== -1) {
+      return null;
+    }
+    hostPort = authority.slice(atIdx + 1);
+  }
+
+  if (!hostPort) {
+    return null;
+  }
+
+  if (hostPort.startsWith('[')) {
+    const closeIdx = hostPort.indexOf(']');
+    if (closeIdx === -1) {
+      return null;
+    }
+    const ipv6Inner = hostPort.slice(1, closeIdx);
+    if (!ipv6Inner || !ipv6Inner.includes(':') || !/^[0-9a-fA-F:.%]+$/.test(ipv6Inner)) {
+      return null;
+    }
+    const afterBracket = hostPort.slice(closeIdx + 1);
+    let port = '';
+    if (afterBracket) {
+      const portMatch = /^:(\d{1,5})$/.exec(afterBracket);
+      if (!portMatch) {
+        return null;
+      }
+      const portNum = Number(portMatch[1]);
+      if (portNum < 1 || portNum > 65535) {
+        return null;
+      }
+      port = portMatch[1];
+    }
+    return {
+      protocol,
+      hostname: `[${ipv6Inner}]`,
+      port,
+    };
+  }
+
+  if (/[\[\]]/.test(hostPort)) {
+    return null;
+  }
+
+  const colonIdx = hostPort.indexOf(':');
+  let hostname = hostPort;
+  let port = '';
+  if (colonIdx !== -1) {
+    if (hostPort.indexOf(':', colonIdx + 1) !== -1) {
+      return null;
+    }
+    hostname = hostPort.slice(0, colonIdx);
+    const rawPort = hostPort.slice(colonIdx + 1);
+    if (!hostname || !/^\d{1,5}$/.test(rawPort)) {
+      return null;
+    }
+    const portNum = Number(rawPort);
+    if (portNum < 1 || portNum > 65535) {
+      return null;
+    }
+    port = rawPort;
+  }
+
+  if (
+    !hostname ||
+    hostname === '.' ||
+    hostname.startsWith('.') ||
+    hostname.includes('..') ||
+    /[\s\u0000-\u001f\u007f<>"{}|\\^`:@/?#[\];,=&+!$'*()%~]/.test(hostname)
+  ) {
+    return null;
+  }
+
+  return { protocol, hostname, port };
 }
 
 export function validateControlUrl(rawUrl: string): ControlUrlValidationResult {
@@ -54,23 +167,11 @@ export function validateControlUrl(rawUrl: string): ControlUrlValidationResult {
       error: 'Control URL must start with http:// or https://.',
     };
   }
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-      !parsed.hostname
-    ) {
-      return {
-        valid: false,
-        normalized: '',
-        error: 'Control URL must include a valid host name.',
-      };
-    }
-  } catch {
+  if (!parseHttpUrlStrict(trimmed)) {
     return {
       valid: false,
       normalized: '',
-      error: 'Control URL format is invalid.',
+      error: 'Control URL must include a valid host name.',
     };
   }
   return {
@@ -99,6 +200,7 @@ export const EMPTY_TAILSCALE_STATUS: TailscaleStatus = {
 
 export interface TailscaleStoreState {
   status: TailscaleStatus;
+  cachedEndpointPeerIds: Record<string, boolean>;
   coreReady: boolean;
   busy: boolean;
   actionError: string | null;
@@ -108,6 +210,7 @@ export interface TailscaleStoreState {
 
 const initialState: TailscaleStoreState = {
   status: EMPTY_TAILSCALE_STATUS,
+  cachedEndpointPeerIds: {},
   coreReady: false,
   busy: false,
   actionError: null,
@@ -117,6 +220,10 @@ const initialState: TailscaleStoreState = {
 
 let state: TailscaleStoreState = { ...initialState };
 const listeners = new Set<() => void>();
+settingsActions.setPeersResolver(() => state.status.peers);
+settingsActions.setOnCachedEndpointsRestored(() => {
+  tailscaleActions.reapplyCachedEndpoints();
+});
 
 function emit() {
   for (const listener of listeners) {
@@ -130,19 +237,53 @@ function update(patch: Partial<TailscaleStoreState>) {
 }
 
 export function isAllowedExternalUrl(url: string): boolean {
-  const trimmed = url.trim();
-  if (!/^https?:\/\//i.test(trimmed)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      Boolean(parsed.hostname)
-    );
-  } catch {
-    return false;
-  }
+  return parseHttpUrlStrict(url) !== null;
+}
+
+function normalizeTailscaleStatus(
+  next: TailscaleStatus,
+  fallbackMode: NetworkingMode,
+): TailscaleStatus {
+  const mode: NetworkingMode = next.networkingMode ?? fallbackMode;
+  const authUrl =
+    typeof next.authUrl === 'string' && isAllowedExternalUrl(next.authUrl)
+      ? next.authUrl.trim()
+      : null;
+  const controlValidation =
+    typeof next.controlUrl === 'string' && next.controlUrl !== 'null'
+      ? validateControlUrl(next.controlUrl)
+      : null;
+  const controlUrl =
+    controlValidation?.valid && controlValidation.normalized
+      ? controlValidation.normalized
+      : null;
+
+  return {
+    ...next,
+    networkingMode: mode,
+    tailnetConnected: next.tailnetConnected ?? next.backendState === 'Running',
+    authUrl,
+    controlUrl,
+  };
+}
+
+function prepareStatusWithEndpointCache(
+  next: TailscaleStatus,
+  fallbackMode: NetworkingMode,
+): { status: TailscaleStatus; cachedEndpointPeerIds: Record<string, boolean> } {
+  const normalized = normalizeTailscaleStatus(next, fallbackMode);
+  settingsActions.cachePeerEndpoints(normalized.peers);
+  const { peers, cachedPeerIds } = enrichPeersWithCachedEndpoints(
+    normalized.peers,
+    getSettingsState().nodeCachedEndpoints,
+  );
+  return {
+    status: {
+      ...normalized,
+      peers,
+    },
+    cachedEndpointPeerIds: cachedPeerIds,
+  };
 }
 
 async function openExternalUrl(url: string): Promise<void> {
@@ -233,6 +374,7 @@ export interface TailscaleActions {
   mergeCustomControlUrls(urls: string[]): void;
   logout(): Promise<void>;
   toggleExitNode(nodeId: string | null): Promise<void>;
+  reapplyCachedEndpoints(): void;
   dismissNotificationBanner(): void;
   clearError(): void;
   reset(): void;
@@ -272,17 +414,17 @@ export const tailscaleActions: TailscaleActions = {
   async refreshStatus(): Promise<TailscaleStatus | null> {
     try {
       const next = await getTailscaleStatus();
-      const mode: NetworkingMode = next.networkingMode ?? 'userspace';
-      const normalized: TailscaleStatus = {
-        ...next,
-        networkingMode: mode,
-        tailnetConnected: next.tailnetConnected ?? next.backendState === 'Running',
-      };
-      settingsActions.setNetworkingMode(mode);
-      const nextUrls = collectCustomControlUrls(state.customControlUrls, normalized);
+      const prepared = prepareStatusWithEndpointCache(next, 'userspace');
+      settingsActions.setNetworkingMode(prepared.status.networkingMode);
+      const nextUrls = collectCustomControlUrls(state.customControlUrls, prepared.status);
       settingsActions.mergeCustomControlUrls(nextUrls);
-      update({ status: normalized, customControlUrls: nextUrls, actionError: null });
-      return normalized;
+      update({
+        status: prepared.status,
+        cachedEndpointPeerIds: prepared.cachedEndpointPeerIds,
+        customControlUrls: nextUrls,
+        actionError: null,
+      });
+      return prepared.status;
     } catch (err) {
       update({
         actionError: err instanceof Error ? err.message : String(err),
@@ -292,16 +434,18 @@ export const tailscaleActions: TailscaleActions = {
   },
 
   applyStatusUpdate(next: TailscaleStatus): void {
-    const mode: NetworkingMode = next.networkingMode ?? state.status.networkingMode ?? 'userspace';
-    const normalized: TailscaleStatus = {
-      ...next,
-      networkingMode: mode,
-      tailnetConnected: next.tailnetConnected ?? next.backendState === 'Running',
-    };
-    settingsActions.setNetworkingMode(mode);
-    const nextUrls = collectCustomControlUrls(state.customControlUrls, normalized);
+    const prepared = prepareStatusWithEndpointCache(
+      next,
+      state.status.networkingMode ?? 'userspace',
+    );
+    settingsActions.setNetworkingMode(prepared.status.networkingMode);
+    const nextUrls = collectCustomControlUrls(state.customControlUrls, prepared.status);
     settingsActions.mergeCustomControlUrls(nextUrls);
-    update({ status: normalized, customControlUrls: nextUrls });
+    update({
+      status: prepared.status,
+      cachedEndpointPeerIds: prepared.cachedEndpointPeerIds,
+      customControlUrls: nextUrls,
+    });
   },
 
   async switchNetworkingMode(mode: NetworkingMode): Promise<void> {
@@ -311,13 +455,12 @@ export const tailscaleActions: TailscaleActions = {
     update({ busy: true, actionError: null });
     try {
       const next = await nativeSetNetworkingMode(mode);
-      const normalized: TailscaleStatus = {
-        ...next,
-        networkingMode: next.networkingMode ?? mode,
-        tailnetConnected: next.tailnetConnected ?? next.backendState === 'Running',
-      };
-      settingsActions.setNetworkingMode(normalized.networkingMode);
-      update({ status: normalized });
+      const prepared = prepareStatusWithEndpointCache(next, mode);
+      settingsActions.setNetworkingMode(prepared.status.networkingMode);
+      update({
+        status: prepared.status,
+        cachedEndpointPeerIds: prepared.cachedEndpointPeerIds,
+      });
     } catch (err) {
       update({
         actionError: err instanceof Error ? err.message : String(err),
@@ -385,6 +528,10 @@ export const tailscaleActions: TailscaleActions = {
     }
     update({ busy: true, actionError: null });
     try {
+      const permStatus = await requestNotificationPermission();
+      settingsActions.setNotificationPermission(permStatus);
+      update({ notificationDeniedBanner: permStatus === 'denied' });
+
       const url = await startInteractiveLogin(validation.normalized || undefined);
       if (validation.normalized) {
         const nextUrls = collectCustomControlUrls(
@@ -693,6 +840,32 @@ export const tailscaleActions: TailscaleActions = {
     }
   },
 
+  reapplyCachedEndpoints(): void {
+    if (state.status.peers.length === 0) {
+      return;
+    }
+    const { peers, cachedPeerIds } = enrichPeersWithCachedEndpoints(
+      state.status.peers,
+      getSettingsState().nodeCachedEndpoints,
+    );
+    const hasNewCached = Object.keys(cachedPeerIds).some(
+      (id) => !state.cachedEndpointPeerIds[id],
+    );
+    if (!hasNewCached) {
+      return;
+    }
+    update({
+      status: {
+        ...state.status,
+        peers,
+      },
+      cachedEndpointPeerIds: {
+        ...state.cachedEndpointPeerIds,
+        ...cachedPeerIds,
+      },
+    });
+  },
+
   dismissNotificationBanner(): void {
     update({ notificationDeniedBanner: false });
   },
@@ -702,7 +875,7 @@ export const tailscaleActions: TailscaleActions = {
   },
 
   reset(): void {
-    state = { ...initialState, customControlUrls: [] };
+    state = { ...initialState, cachedEndpointPeerIds: {}, customControlUrls: [] };
     emit();
   },
 };

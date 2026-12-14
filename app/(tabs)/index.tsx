@@ -33,6 +33,11 @@ import { taildropActions } from '../../src/state/taildropStore';
 import { useTailscaleStore } from '../../src/state/tailscaleStore';
 import { useTerminalStore } from '../../src/state/terminalStore';
 import { colors, monoFont } from '../../src/theme';
+import {
+  buildUsernameQuickChips,
+  resolveNodeUsernameWithSource,
+} from '../../src/utils/nodeUsername';
+import { resolvePreferredPeerHost } from '../../src/utils/peerEndpoints';
 
 type NodeFilter = 'all' | 'online' | 'exit';
 
@@ -138,7 +143,8 @@ export default function NodesScreen() {
         peer.hostName.toLowerCase().includes(q) ||
         peer.dnsName.toLowerCase().includes(q) ||
         peer.os.toLowerCase().includes(q) ||
-        peer.tailscaleIPs.some((ip) => ip.toLowerCase().includes(q))
+        peer.tailscaleIPs.some((ip) => ip.toLowerCase().includes(q)) ||
+        (peer.endpoints ?? []).some((ep) => ep.toLowerCase().includes(q))
       );
     });
   }, [status.peers, status.exitNodeId, filter, searchQuery]);
@@ -151,30 +157,64 @@ export default function NodesScreen() {
 
   const handlePressSsh = async (peer: TailscalePeer) => {
     const matched = findMatchingProfile(peer);
+    const resolved = resolveNodeUsernameWithSource({
+      peer,
+      nodeUsernames: settings.nodeUsernames,
+      matchedProfile: matched,
+      defaultUsername: settings.defaultUsername,
+      peers: status.peers,
+    });
     if (matched) {
-      const keyMeta = matched.keyId
-        ? terminal.sshKeys.find((k) => k.id === matched.keyId)
+      const effectiveMatched =
+        resolved.source === 'node' && resolved.username !== matched.username
+          ? { ...matched, username: resolved.username }
+          : matched;
+      const keyMeta = effectiveMatched.keyId
+        ? terminal.sshKeys.find((k) => k.id === effectiveMatched.keyId)
         : undefined;
       const needsPrompt =
-        (matched.authMode === 'password' && !matched.hasSavedPassword) ||
-        ((matched.authMode === 'key' || matched.authMode === 'auto') &&
+        (effectiveMatched.authMode === 'password' && !effectiveMatched.hasSavedPassword) ||
+        ((effectiveMatched.authMode === 'key' || effectiveMatched.authMode === 'auto') &&
           Boolean(keyMeta?.hasPassphrase));
 
-      if (!needsPrompt) {
+      if (!needsPrompt && resolved.source !== 'node') {
         try {
           await terminal.openSession(
             {
-              profileId: matched.id,
-              host: matched.host,
-              port: matched.port || 22,
-              username: matched.username,
-              authMode: matched.authMode,
-              keyId: matched.keyId,
+              profileId: effectiveMatched.id,
+              host: effectiveMatched.host,
+              port: effectiveMatched.port || 22,
+              username: effectiveMatched.username,
+              authMode: effectiveMatched.authMode,
+              keyId: effectiveMatched.keyId,
               acceptUnknownHost: true,
-              keepaliveIntervalSec: matched.keepaliveIntervalSec,
-              autoReconnect: matched.autoReconnect,
+              keepaliveIntervalSec: effectiveMatched.keepaliveIntervalSec,
+              autoReconnect: effectiveMatched.autoReconnect,
             },
-            matched.name || `${matched.username}@${peer.hostName}`,
+            effectiveMatched.name || `${effectiveMatched.username}@${peer.hostName}`,
+          );
+          router.navigate('/(tabs)/terminal');
+        } catch {
+          // Error is surfaced in terminal.lastError banner
+        }
+        return;
+      }
+
+      if (!needsPrompt && resolved.username === matched.username) {
+        try {
+          await terminal.openSession(
+            {
+              profileId: effectiveMatched.id,
+              host: effectiveMatched.host,
+              port: effectiveMatched.port || 22,
+              username: effectiveMatched.username,
+              authMode: effectiveMatched.authMode,
+              keyId: effectiveMatched.keyId,
+              acceptUnknownHost: true,
+              keepaliveIntervalSec: effectiveMatched.keepaliveIntervalSec,
+              autoReconnect: effectiveMatched.autoReconnect,
+            },
+            effectiveMatched.name || `${effectiveMatched.username}@${peer.hostName}`,
           );
           router.navigate('/(tabs)/terminal');
         } catch {
@@ -184,23 +224,36 @@ export default function NodesScreen() {
       }
 
       setCmModalOpen(true);
-      terminal.openConnectModal({ profile: matched });
+      terminal.openConnectModal({ profile: effectiveMatched });
       return;
     }
 
-    const host = cleanDnsName(peer.dnsName) || peer.tailscaleIPs[0] || peer.hostName;
+    const preferred = resolvePreferredPeerHost(peer, settings.nodePreferredHosts, {
+      preferPhysical: true,
+    });
     setCmModalOpen(true);
     terminal.openConnectModal({
-      host,
+      host: preferred.host,
       port: 22,
-      username: settings.defaultUsername.trim() || 'root',
-      authMode: 'tailscale',
+      username: resolved.username,
+      authMode: preferred.isPhysical
+        ? terminal.sshKeys.length > 0
+          ? 'key'
+          : 'auto'
+        : 'tailscale',
     });
   };
 
   const handleQuickTailscaleSsh = async (peer: TailscalePeer) => {
+    const matched = findMatchingProfile(peer);
     const host = cleanDnsName(peer.dnsName) || peer.tailscaleIPs[0] || peer.hostName;
-    const user = settings.defaultUsername.trim() || 'root';
+    const { username: user } = resolveNodeUsernameWithSource({
+      peer,
+      nodeUsernames: settings.nodeUsernames,
+      matchedProfile: matched,
+      defaultUsername: settings.defaultUsername,
+      peers: status.peers,
+    });
     try {
       await terminal.openSession(
         {
@@ -222,27 +275,38 @@ export default function NodesScreen() {
 
   const handlePressFiles = async (peer: TailscalePeer) => {
     const matched = findMatchingProfile(peer);
+    const resolved = resolveNodeUsernameWithSource({
+      peer,
+      nodeUsernames: settings.nodeUsernames,
+      matchedProfile: matched,
+      defaultUsername: settings.defaultUsername,
+      peers: status.peers,
+    });
     if (matched) {
-      const keyMeta = matched.keyId
-        ? terminal.sshKeys.find((k) => k.id === matched.keyId)
+      const effectiveMatched =
+        resolved.source === 'node' && resolved.username !== matched.username
+          ? { ...matched, username: resolved.username }
+          : matched;
+      const keyMeta = effectiveMatched.keyId
+        ? terminal.sshKeys.find((k) => k.id === effectiveMatched.keyId)
         : undefined;
       const needsPrompt =
-        (matched.authMode === 'password' && !matched.hasSavedPassword) ||
-        ((matched.authMode === 'key' || matched.authMode === 'auto') &&
+        (effectiveMatched.authMode === 'password' && !effectiveMatched.hasSavedPassword) ||
+        ((effectiveMatched.authMode === 'key' || effectiveMatched.authMode === 'auto') &&
           Boolean(keyMeta?.hasPassphrase));
 
-      if (!needsPrompt) {
+      if (!needsPrompt && (resolved.source !== 'node' || resolved.username === matched.username)) {
         try {
           await sftp.connect({
-            profileId: matched.id,
-            host: matched.host,
-            port: matched.port || 22,
-            username: matched.username,
-            authMode: matched.authMode,
-            keyId: matched.keyId,
+            profileId: effectiveMatched.id,
+            host: effectiveMatched.host,
+            port: effectiveMatched.port || 22,
+            username: effectiveMatched.username,
+            authMode: effectiveMatched.authMode,
+            keyId: effectiveMatched.keyId,
             acceptUnknownHost: true,
-            keepaliveIntervalSec: matched.keepaliveIntervalSec,
-            autoReconnect: matched.autoReconnect,
+            keepaliveIntervalSec: effectiveMatched.keepaliveIntervalSec,
+            autoReconnect: effectiveMatched.autoReconnect,
           });
         } catch {
           // Error is surfaced in sftp.lastError on Files tab
@@ -251,17 +315,23 @@ export default function NodesScreen() {
         return;
       }
 
-      sftp.openConnectModal({ profile: matched });
+      sftp.openConnectModal({ profile: effectiveMatched });
       router.navigate('/(tabs)/files');
       return;
     }
 
-    const host = cleanDnsName(peer.dnsName) || peer.tailscaleIPs[0] || peer.hostName;
+    const preferred = resolvePreferredPeerHost(peer, settings.nodePreferredHosts, {
+      preferPhysical: true,
+    });
     sftp.openConnectModal({
-      host,
+      host: preferred.host,
       port: 22,
-      username: settings.defaultUsername.trim() || 'root',
-      authMode: 'tailscale',
+      username: resolved.username,
+      authMode: preferred.isPhysical
+        ? terminal.sshKeys.length > 0
+          ? 'key'
+          : 'auto'
+        : 'tailscale',
     });
     router.navigate('/(tabs)/files');
   };
@@ -273,6 +343,13 @@ export default function NodesScreen() {
 
   const handlePressForward = (peer: TailscalePeer) => {
     const matched = findMatchingProfile(peer);
+    const resolved = resolveNodeUsernameWithSource({
+      peer,
+      nodeUsernames: settings.nodeUsernames,
+      matchedProfile: matched,
+      defaultUsername: settings.defaultUsername,
+      peers: status.peers,
+    });
     const host =
       matched?.host ||
       cleanDnsName(peer.dnsName) ||
@@ -282,7 +359,7 @@ export default function NodesScreen() {
     portForward.openModal({
       sshHost: host,
       sshPort: matched?.port || 22,
-      sshUsername: matched?.username || settings.defaultUsername.trim() || 'root',
+      sshUsername: resolved.username,
       authMode: matched?.authMode ?? 'tailscale',
       profileId: matched?.id,
       keyId: matched?.keyId,
@@ -292,16 +369,13 @@ export default function NodesScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.container} testID="nodes-screen">
-        {/* Top Bar */}
+        {/* Top Bar (2-row layout prevents title/IP squeeze on narrow screens) */}
         <View style={styles.topBar}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.screenTitle}>Tailscale Max</Text>
-            <Text style={styles.screenSubtitle}>
-              {status.selfNode?.tailscaleIPs[0] ?? 'Not connected'}
+          <View style={styles.topBarRow}>
+            <Text style={styles.screenTitle} numberOfLines={1}>
+              Tailscale Max
             </Text>
-          </View>
 
-          <View style={styles.topBarActions}>
             <Pressable
               style={[
                 styles.tunnelsPill,
@@ -328,17 +402,28 @@ export default function NodesScreen() {
                 Tunnels ({activeTunnelCount})
               </Text>
             </Pressable>
+          </View>
+
+          <View style={styles.topBarRow}>
+            <Text
+              style={styles.screenSubtitle}
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              testID="self-ip-subtitle"
+            >
+              {status.selfNode?.tailscaleIPs[0] ?? 'Not connected'}
+            </Text>
 
             <Pressable
               style={styles.tailnetPill}
               onPress={() => setSwitcherOpen(true)}
               testID="tailnet-pill"
             >
-              <Ionicons name="layers-outline" size={15} color={colors.primary} />
+              <Ionicons name="layers-outline" size={14} color={colors.primary} />
               <Text style={styles.tailnetPillText} numberOfLines={1}>
                 {status.tailnetName || status.currentAccount || 'Select Tailnet'}
               </Text>
-              <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+              <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
             </Pressable>
           </View>
         </View>
@@ -420,22 +505,47 @@ export default function NodesScreen() {
             onChangeMode={(mode) => tailscale.switchNetworkingMode(mode)}
           />
 
-          {(status.backendState === 'NeedsLogin' || status.authUrl) ? (
+          {(status.backendState === 'NeedsLogin' ||
+            Boolean(status.authUrl) ||
+            (!status.tailnetConnected && !status.currentAccount)) ? (
+            <View style={styles.loginActionsRow}>
+              <Pressable
+                style={[styles.loginButton, { flex: 1 }]}
+                disabled={tailscale.busy}
+                onPress={() => {
+                  if (status.authUrl) {
+                    tailscale.openAuthUrl(status.authUrl);
+                  } else {
+                    tailscale.startLogin();
+                  }
+                }}
+                testID="interactive-login-btn"
+              >
+                <Ionicons name="log-in-outline" size={16} color={colors.bg} />
+                <Text style={styles.loginButtonText}>
+                  {status.authUrl ? 'Complete Sign In in Browser' : 'Sign In to Tailscale'}
+                </Text>
+              </Pressable>
+              {!status.authUrl ? (
+                <Pressable
+                  style={styles.customServerBtn}
+                  onPress={() => setSwitcherOpen(true)}
+                  testID="open-tailnet-switcher-btn"
+                >
+                  <Ionicons name="server-outline" size={15} color={colors.text} />
+                  <Text style={styles.customServerBtnText}>Headscale / Key</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : !isTailscaleOn && status.currentAccount ? (
             <Pressable
               style={styles.loginButton}
-              onPress={() => {
-                if (status.authUrl) {
-                  tailscale.openAuthUrl(status.authUrl);
-                } else {
-                  tailscale.startLogin();
-                }
-              }}
-              testID="interactive-login-btn"
+              disabled={tailscale.busy}
+              onPress={() => tailscale.toggleTailscale()}
+              testID="quick-connect-btn"
             >
-              <Ionicons name="log-in-outline" size={16} color={colors.bg} />
-              <Text style={styles.loginButtonText}>
-                {status.authUrl ? 'Complete Sign In in Browser' : 'Sign In to Tailscale'}
-              </Text>
+              <Ionicons name="power-outline" size={16} color={colors.bg} />
+              <Text style={styles.loginButtonText}>Connect Tailscale</Text>
             </Pressable>
           ) : null}
 
@@ -522,29 +632,97 @@ export default function NodesScreen() {
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <NodeCard
-              peer={item}
-              isCurrentExitNode={item.id === status.exitNodeId}
-              hasMatchingProfile={Boolean(findMatchingProfile(item))}
-              onPressSsh={handlePressSsh}
-              onQuickTailscaleSsh={handleQuickTailscaleSsh}
-              onPressFiles={handlePressFiles}
-              onPressTaildrop={handlePressTaildrop}
-              onPressForward={handlePressForward}
-              onToggleExitNode={(peer) => tailscale.toggleExitNode(peer.id)}
-            />
-          )}
+          renderItem={({ item }) => {
+            const matched = findMatchingProfile(item);
+            const resolved = resolveNodeUsernameWithSource({
+              peer: item,
+              nodeUsernames: settings.nodeUsernames,
+              matchedProfile: matched,
+              defaultUsername: settings.defaultUsername,
+              peers: status.peers,
+            });
+            const candidates = buildUsernameQuickChips({
+              peer: item,
+              nodeUsernames: settings.nodeUsernames,
+              usernameHistory: settings.usernameHistory,
+              profiles: terminal.profiles,
+              defaultUsername: settings.defaultUsername,
+              peers: status.peers,
+            });
+            return (
+              <NodeCard
+                peer={item}
+                isCurrentExitNode={item.id === status.exitNodeId}
+                usingCachedEndpoints={Boolean(tailscale.cachedEndpointPeerIds[item.id])}
+                hasMatchingProfile={Boolean(matched)}
+                resolvedUsername={resolved.username}
+                usernameSource={resolved.source}
+                usernameCandidates={candidates}
+                onChangeNodeUsername={(peer, nextUser) =>
+                  settings.setNodeUsernameForPeer(peer, nextUser)
+                }
+                onPressSsh={handlePressSsh}
+                onQuickTailscaleSsh={handleQuickTailscaleSsh}
+                onPressFiles={handlePressFiles}
+                onPressTaildrop={handlePressTaildrop}
+                onPressForward={handlePressForward}
+                onToggleExitNode={(peer) => tailscale.toggleExitNode(peer.id)}
+              />
+            );
+          }}
           ListEmptyComponent={
-            <View style={styles.emptyList} testID="nodes-empty">
-              <Ionicons name="server-outline" size={32} color={colors.textDim} />
-              <Text style={styles.emptyTitle}>No matching nodes</Text>
-              <Text style={styles.emptySubtitle}>
-                {status.peers.length === 0
-                  ? 'Start Tailscale or sign in to load devices on your Tailnet.'
-                  : 'Try clearing your search or switching filters.'}
-              </Text>
-            </View>
+            status.peers.length === 0 && !searchQuery.trim() ? (
+              <View style={styles.onboardingCard} testID="onboarding-guide-card">
+                <View style={styles.onboardingHeader}>
+                  <Ionicons name="compass-outline" size={20} color={colors.primary} />
+                  <Text style={styles.onboardingTitle}>Quick Start Guide</Text>
+                </View>
+
+                <View style={styles.onboardingStep} testID="nodes-empty">
+                  <View style={styles.stepBadge}>
+                    <Text style={styles.stepBadgeText}>1</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.stepTitle}>Sign in to Tailscale or Headscale</Text>
+                    <Text style={styles.stepDesc}>
+                      Tap "Sign In to Tailscale" above to open browser login (Tailscale activates automatically — no manual toggle needed). For Headscale or AuthKey, tap "Headscale / Key".
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.onboardingStep}>
+                  <View style={styles.stepBadge}>
+                    <Text style={styles.stepBadgeText}>2</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.stepTitle}>Userspace vs System VPN</Text>
+                    <Text style={styles.stepDesc}>
+                      Userspace mode (default) coexists with Clash/v2ray without taking over Android VPN. Switch to System VPN anytime for system-wide routing or Exit Nodes.
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.onboardingStep}>
+                  <View style={styles.stepBadge}>
+                    <Text style={styles.stepBadgeText}>3</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.stepTitle}>1-Tap SSH, SFTP &amp; Port Forward</Text>
+                    <Text style={styles.stepDesc}>
+                      Once peers appear, each node remembers its own default SSH username automatically.
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.emptyList} testID="nodes-empty">
+                <Ionicons name="server-outline" size={32} color={colors.textDim} />
+                <Text style={styles.emptyTitle}>No matching nodes</Text>
+                <Text style={styles.emptySubtitle}>
+                  Try clearing your search or switching filters.
+                </Text>
+              </View>
+            )
           }
         />
       </View>
@@ -644,17 +822,24 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   topBar: {
+    gap: 8,
+  },
+  topBarRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 10,
   },
   screenTitle: {
+    flex: 1,
+    minWidth: 0,
     color: colors.text,
     fontSize: 20,
     fontWeight: '700',
   },
   screenSubtitle: {
+    flex: 1,
+    minWidth: 0,
     color: colors.textMuted,
     fontSize: 12,
     fontFamily: monoFont,
@@ -667,20 +852,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    maxWidth: 185,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    flexShrink: 1,
+    maxWidth: '64%',
   },
   tailnetPillText: {
     color: colors.text,
     fontSize: 12,
     fontWeight: '600',
     flexShrink: 1,
-  },
-  topBarActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
   },
   tunnelsPill: {
     flexDirection: 'row',
@@ -691,7 +872,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
+    flexShrink: 0,
   },
   tunnelsPillActive: {
     backgroundColor: colors.successBg,
@@ -786,6 +968,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: monoFont,
   },
+  loginActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   loginButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -793,12 +980,30 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: colors.primary,
     borderRadius: 9,
+    paddingHorizontal: 12,
     paddingVertical: 10,
   },
   loginButtonText: {
     color: colors.bg,
     fontSize: 13,
     fontWeight: '700',
+  },
+  customServerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    flexShrink: 0,
+  },
+  customServerBtnText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
   },
   activeExitBar: {
     flexDirection: 'row',
@@ -890,5 +1095,56 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     paddingHorizontal: 24,
+  },
+  onboardingCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding: 14,
+    gap: 12,
+    marginTop: 4,
+  },
+  onboardingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  onboardingTitle: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  onboardingStep: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  stepBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.primaryBg,
+    borderWidth: 1,
+    borderColor: colors.primaryDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  stepBadgeText: {
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  stepTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  stepDesc: {
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
   },
 });

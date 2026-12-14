@@ -19,7 +19,17 @@ import type {
   SshKeyMeta,
 } from '../services/tsmaxCore';
 import type { SftpConnectModalPrefill } from '../state/sftpStore';
+import { useSettingsStore } from '../state/settingsStore';
+import { useTailscaleStore } from '../state/tailscaleStore';
 import { colors, monoFont } from '../theme';
+import { buildUsernameQuickChips, findMatchingPeerForHost, resolveNodeUsername } from '../utils/nodeUsername';
+import {
+  buildPeerHostCandidates,
+  resolveHostForAuthModeSwitch,
+  type PeerHostCandidate,
+} from '../utils/peerEndpoints';
+import { HostQuickChips } from './HostQuickChips';
+import { UsernameQuickChips } from './UsernameQuickChips';
 
 export interface SftpConnectModalProps {
   visible: boolean;
@@ -57,11 +67,15 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
   onDeleteProfile,
   onOpenKeyManager,
 }) => {
+  const settings = useSettingsStore();
+  const tailscale = useTailscaleStore();
+
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [profileName, setProfileName] = useState('');
   const [host, setHost] = useState('');
   const [portText, setPortText] = useState('22');
   const [username, setUsername] = useState(defaultUsername.trim() || 'root');
+  const [usernameTouched, setUsernameTouched] = useState(false);
   const [authMode, setAuthMode] = useState<SshAuthMode>('tailscale');
   const [password, setPassword] = useState('');
   const [selectedKeyId, setSelectedKeyId] = useState<string | undefined>(undefined);
@@ -102,6 +116,7 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
       setHost(prof.host);
       setPortText(String(prof.port || 22));
       setUsername(prof.username);
+      setUsernameTouched(true);
       setAuthMode(prof.authMode);
       setSelectedKeyId(prof.keyId);
       setKeepaliveText(String(prof.keepaliveIntervalSec));
@@ -111,9 +126,19 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
     } else {
       setEditingProfileId(null);
       setProfileName('');
-      setHost(prefill?.host ?? '');
+      const initialHost = prefill?.host ?? '';
+      const resolvedUser = prefill?.username?.trim()
+        ? prefill.username.trim()
+        : resolveNodeUsername({
+            host: initialHost,
+            nodeUsernames: settings.nodeUsernames,
+            defaultUsername,
+            peers: tailscale.status.peers,
+          });
+      setHost(initialHost);
       setPortText(String(prefill?.port ?? 22));
-      setUsername((prefill?.username ?? defaultUsername).trim() || 'root');
+      setUsername(resolvedUser);
+      setUsernameTouched(Boolean(prefill?.username?.trim()));
       setAuthMode(prefill?.authMode ?? 'tailscale');
       setSelectedKeyId(prefill?.keyId ?? sshKeys[0]?.id);
       setKeepaliveText(String(defaultKeepaliveSec));
@@ -135,12 +160,80 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
     [sshKeys, selectedKeyId],
   );
 
+  const matchedPeer = useMemo(
+    () => findMatchingPeerForHost(host.trim(), tailscale.status.peers),
+    [host, tailscale.status.peers],
+  );
+
+  const hostCandidates = useMemo(
+    () => buildPeerHostCandidates(matchedPeer),
+    [matchedPeer],
+  );
+
+  const handleSelectHostCandidate = (candidate: PeerHostCandidate) => {
+    setHost(candidate.host);
+    setError(null);
+    if (candidate.isPhysical && authMode === 'tailscale') {
+      setAuthMode(sshKeys.length > 0 ? 'key' : 'auto');
+    }
+  };
+
+  const handleAuthModeChange = (nextMode: SshAuthMode) => {
+    setAuthMode(nextMode);
+    setError(null);
+    const nextHost = resolveHostForAuthModeSwitch({
+      nextMode,
+      currentHost: host,
+      matchedPeer,
+      nodePreferredHosts: settings.nodePreferredHosts,
+    });
+    if (nextHost) {
+      setHost(nextHost);
+    }
+  };
+
+  const usernameCandidates = useMemo(
+    () =>
+      buildUsernameQuickChips({
+        host,
+        nodeUsernames: settings.nodeUsernames,
+        usernameHistory: settings.usernameHistory,
+        profiles,
+        defaultUsername,
+        peers: tailscale.status.peers,
+      }),
+    [
+      host,
+      settings.nodeUsernames,
+      settings.usernameHistory,
+      profiles,
+      defaultUsername,
+      tailscale.status.peers,
+    ],
+  );
+
+  const handleHostChange = (nextHost: string) => {
+    setHost(nextHost);
+    if (!editingProfileId && !usernameTouched && nextHost.trim()) {
+      const remembered = resolveNodeUsername({
+        host: nextHost,
+        nodeUsernames: settings.nodeUsernames,
+        defaultUsername,
+        peers: tailscale.status.peers,
+      });
+      if (remembered) {
+        setUsername(remembered);
+      }
+    }
+  };
+
   const loadProfileForEdit = (prof: SshConnectionProfile) => {
     setEditingProfileId(prof.id);
     setProfileName(prof.name);
     setHost(prof.host);
     setPortText(String(prof.port || 22));
     setUsername(prof.username);
+    setUsernameTouched(true);
     setAuthMode(prof.authMode);
     setSelectedKeyId(prof.keyId);
     setKeepaliveText(String(prof.keepaliveIntervalSec));
@@ -452,7 +545,7 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
                     <Pressable
                       key={m.value}
                       style={[styles.modePill, active && styles.modePillActive]}
-                      onPress={() => setAuthMode(m.value)}
+                      onPress={() => handleAuthModeChange(m.value)}
                       testID={`sftp-auth-mode-${m.value}`}
                     >
                       <Text style={[styles.modeText, active && styles.modeTextActive]}>
@@ -469,7 +562,7 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
                   <TextInput
                     style={[styles.input, { fontFamily: monoFont }]}
                     value={host}
-                    onChangeText={setHost}
+                    onChangeText={handleHostChange}
                     placeholder="100.64.0.12 or server.ts.net"
                     placeholderTextColor={colors.textDim}
                     autoCapitalize="none"
@@ -490,17 +583,35 @@ export const SftpConnectModal: React.FC<SftpConnectModalProps> = ({
                   />
                 </View>
               </View>
+              <HostQuickChips
+                value={host}
+                candidates={hostCandidates}
+                onSelect={handleSelectHostCandidate}
+                testIdPrefix="sftp-host-chip"
+              />
 
               <Text style={styles.label}>Username</Text>
               <TextInput
                 style={styles.input}
                 value={username}
-                onChangeText={setUsername}
+                onChangeText={(val) => {
+                  setUsername(val);
+                  setUsernameTouched(true);
+                }}
                 placeholder="root"
                 placeholderTextColor={colors.textDim}
                 autoCapitalize="none"
                 autoCorrect={false}
                 testID="sftp-username-input"
+              />
+              <UsernameQuickChips
+                value={username}
+                candidates={usernameCandidates}
+                onSelect={(u) => {
+                  setUsername(u);
+                  setUsernameTouched(true);
+                }}
+                testIdPrefix="sftp-user-chip"
               />
 
               {authMode === 'password' || authMode === 'auto' ? (

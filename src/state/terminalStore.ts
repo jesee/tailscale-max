@@ -23,6 +23,7 @@ import {
   type SshSessionTab,
   type SshStateChangedEvent,
 } from '../services/tsmaxCore';
+import { settingsActions } from './settingsStore';
 
 export interface ConnectModalPrefill {
   host?: string;
@@ -189,6 +190,14 @@ export const terminalActions = {
     if (bufferedState) {
       pendingStateEvents.delete(sessionId);
       newTab = applyStateEventToTab(newTab, bufferedState);
+      if (bufferedState.state === 'connected') {
+        settingsActions.recordSuccessfulLogin(
+          newTab.host,
+          newTab.username,
+          undefined,
+          newTab.authMode,
+        );
+      }
     }
 
     let nextHostKeyEvents = state.hostKeyEvents;
@@ -325,6 +334,17 @@ export const terminalActions = {
       tab.sessionId === event.sessionId ? applyStateEventToTab(tab, event) : tab,
     );
     update({ tabs: nextTabs });
+    if (event.state === 'connected') {
+      const connectedTab = nextTabs.find((t) => t.sessionId === event.sessionId);
+      if (connectedTab) {
+        settingsActions.recordSuccessfulLogin(
+          connectedTab.host,
+          connectedTab.username,
+          undefined,
+          connectedTab.authMode,
+        );
+      }
+    }
   },
 
   handleAuthPrompt(event: SshAuthPromptEvent): void {
@@ -502,6 +522,12 @@ export const terminalActions = {
     password?: string,
   ): Promise<SshConnectionProfile[]> {
     const updated = await saveConnectionProfile(profile, password);
+    settingsActions.recordSuccessfulLogin(
+      profile.host,
+      profile.username,
+      undefined,
+      profile.authMode,
+    );
     update({ profiles: updated });
     return updated;
   },
