@@ -4,13 +4,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Tailscale Max',
   slug: 'tsmax',
-  version: '0.1.0',
+  version: '1.0.1',
   scheme: 'tsmax',
   orientation: 'portrait',
   userInterfaceStyle: 'dark',
   android: {
     package: 'com.tsmax.app',
-    versionCode: 1,
+    versionCode: 2,
     allowBackup: false,
     adaptiveIcon: {
       backgroundColor: '#0F172A',
