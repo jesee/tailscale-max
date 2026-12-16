@@ -8,6 +8,8 @@ const {
 } = require('@expo/config-plugins');
 
 const JITPACK_MAVEN = "maven { url 'https://jitpack.io' }";
+const BROWSER_PROXY_ACTIVITY_NAME =
+  'expo.modules.webbrowser.BrowserProxyActivity';
 
 const REQUIRED_ANDROID_PERMISSIONS = [
   'android.permission.INTERNET',
@@ -125,6 +127,11 @@ const withTsmaxAndroid = (config) => {
 
   config = withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
+    manifest.$ = manifest.$ || {};
+    if (!manifest.$['xmlns:tools']) {
+      manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+    }
+
     if (!Array.isArray(manifest['uses-permission'])) {
       manifest['uses-permission'] = [];
     }
@@ -148,6 +155,28 @@ const withTsmaxAndroid = (config) => {
       const appEntry = manifest.application[0];
       appEntry.$ = appEntry.$ || {};
       appEntry.$['android:allowBackup'] = 'false';
+
+      // Keep expo-web-browser's translucent proxy activity out of Android Recents
+      // so OAuth/browser sign-in does not leave a blank second task window.
+      if (!Array.isArray(appEntry.activity)) {
+        appEntry.activity = [];
+      }
+      const existingBrowserProxy = appEntry.activity.find(
+        (act) => act?.$?.['android:name'] === BROWSER_PROXY_ACTIVITY_NAME
+      );
+      if (existingBrowserProxy) {
+        existingBrowserProxy.$ = existingBrowserProxy.$ || {};
+        existingBrowserProxy.$['android:excludeFromRecents'] = 'true';
+        existingBrowserProxy.$['tools:node'] = 'merge';
+      } else {
+        appEntry.activity.push({
+          $: {
+            'android:name': BROWSER_PROXY_ACTIVITY_NAME,
+            'android:excludeFromRecents': 'true',
+            'tools:node': 'merge',
+          },
+        });
+      }
     }
 
     return cfg;
