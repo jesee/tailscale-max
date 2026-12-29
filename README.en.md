@@ -2,7 +2,7 @@
 
 [中文](./README.md) | [English](./README.en.md)
 
-> **Version**: `1.0.1`  
+> **Version**: `1.1.0`  
 > Android client combining dual-mode Tailscale networking (Userspace Coexist / System VPN), native SSH terminal, SFTP file manager, local port forwarding, and Taildrop file transfer.
 
 ---

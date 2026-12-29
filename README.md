@@ -2,7 +2,7 @@
 
 [中文](./README.md) | [English](./README.en.md)
 
-> **Version**: `1.0.1`  
+> **Version**: `1.1.0`  
 > Android 客户端，集成双模式 Tailscale 组网（Userspace 共存 / System VPN）、原生 SSH 终端、SFTP 文件管理、端口转发与 Taildrop 文件传输。
 
 ---
