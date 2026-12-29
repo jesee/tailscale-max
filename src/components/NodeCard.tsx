@@ -17,6 +17,7 @@ export interface NodeCardProps {
   onChangeNodeUsername?: (peer: TailscalePeer, username: string) => void;
   onPressSsh: (peer: TailscalePeer) => void;
   onQuickTailscaleSsh?: (peer: TailscalePeer) => void;
+  onPressDesktop?: (peer: TailscalePeer) => void;
   onPressFiles?: (peer: TailscalePeer) => void;
   onPressTaildrop?: (peer: TailscalePeer) => void;
   onPressForward?: (peer: TailscalePeer) => void;
@@ -50,6 +51,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   onChangeNodeUsername,
   onPressSsh,
   onQuickTailscaleSsh,
+  onPressDesktop,
   onPressFiles,
   onPressTaildrop,
   onPressForward,
@@ -340,6 +342,22 @@ export const NodeCard: React.FC<NodeCardProps> = ({
           >
             <Ionicons name="flash-outline" size={14} color={colors.primary} />
             <Text style={styles.quickSshText}>Tailscale SSH</Text>
+          </Pressable>
+        ) : null}
+
+        {onPressDesktop ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.compactActionBtn,
+              pressed && styles.secondaryPressed,
+            ]}
+            onPress={() => onPressDesktop(peer)}
+            testID={`node-desktop-${peer.id}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Remote Desktop to ${peer.hostName}`}
+          >
+            <Ionicons name="desktop-outline" size={14} color={colors.primary} />
+            <Text style={styles.compactActionText}>Desktop</Text>
           </Pressable>
         ) : null}
 

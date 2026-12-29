@@ -259,6 +259,72 @@ class TsmaxSecureStore internal constructor(
     return loadSecret(PROFILE_SECRET_PREFIX + profileId)
   }
 
+  fun listRdpProfilesJson(): String {
+    synchronized(lock) {
+      return readEncryptedListJson(profilesPrefs, KEY_RDP_PROFILES_LIST)
+    }
+  }
+
+  fun saveRdpProfile(profileJson: String, password: String?): String {
+    synchronized(lock) {
+      val incoming = JSONObject(profileJson)
+      val id = incoming.getString("id")
+      if (!password.isNullOrEmpty()) {
+        saveSecret(RDP_PROFILE_SECRET_PREFIX + id, password)
+        incoming.put("hasSavedPassword", true)
+      } else if (password == "" || (incoming.has("hasSavedPassword") && !incoming.optBoolean("hasSavedPassword", false))) {
+        deleteSecret(RDP_PROFILE_SECRET_PREFIX + id)
+        incoming.put("hasSavedPassword", false)
+      } else {
+        val existingSecret = loadSecret(RDP_PROFILE_SECRET_PREFIX + id)
+        if (!incoming.has("hasSavedPassword")) {
+          incoming.put("hasSavedPassword", existingSecret.isNotEmpty())
+        }
+      }
+
+      val existingArr = JSONArray(readEncryptedListJson(profilesPrefs, KEY_RDP_PROFILES_LIST))
+      val updatedArr = JSONArray()
+      var replaced = false
+      for (i in 0 until existingArr.length()) {
+        val item = existingArr.optJSONObject(i) ?: continue
+        if (item.optString("id") == id) {
+          updatedArr.put(incoming)
+          replaced = true
+        } else {
+          updatedArr.put(item)
+        }
+      }
+      if (!replaced) {
+        updatedArr.put(incoming)
+      }
+      val serialized = updatedArr.toString()
+      writeEncryptedListJson(profilesPrefs, KEY_RDP_PROFILES_LIST, serialized)
+      return serialized
+    }
+  }
+
+  fun deleteRdpProfile(profileId: String): String {
+    synchronized(lock) {
+      deleteSecret(RDP_PROFILE_SECRET_PREFIX + profileId)
+      val existingArr = JSONArray(readEncryptedListJson(profilesPrefs, KEY_RDP_PROFILES_LIST))
+      val updatedArr = JSONArray()
+      for (i in 0 until existingArr.length()) {
+        val item = existingArr.optJSONObject(i) ?: continue
+        if (item.optString("id") != profileId) {
+          updatedArr.put(item)
+        }
+      }
+      val serialized = updatedArr.toString()
+      writeEncryptedListJson(profilesPrefs, KEY_RDP_PROFILES_LIST, serialized)
+      return serialized
+    }
+  }
+
+  fun loadRdpProfileSecret(profileId: String): String {
+    if (profileId.isBlank()) return ""
+    return loadSecret(RDP_PROFILE_SECRET_PREFIX + profileId)
+  }
+
   fun listPortForwardRulesJson(): String {
     synchronized(lock) {
       return readEncryptedListJson(portForwardPrefs, KEY_RULES_LIST)
@@ -421,6 +487,7 @@ class TsmaxSecureStore internal constructor(
     private const val PREFS_NAME = "tsmax_secure_prefs"
     private const val PROFILES_PREFS_NAME = "tsmax_profiles_prefs"
     internal const val KEY_PROFILES_LIST = "connection_profiles_json"
+    internal const val KEY_RDP_PROFILES_LIST = "rdp_profiles_json"
     private const val PORT_FORWARD_PREFS_NAME = "tsmax_port_forward_prefs"
     private const val SETTINGS_PREFS_NAME = "tsmax_settings_prefs"
     internal const val KEY_RULES_LIST = "port_forward_rules_json"
@@ -433,6 +500,7 @@ class TsmaxSecureStore internal constructor(
     private const val STATESTORE_PREFIX = "statestore-"
     private const val SECRET_PREFIX = "secret-"
     const val PROFILE_SECRET_PREFIX = "ssh-profile-secret-"
+    const val RDP_PROFILE_SECRET_PREFIX = "rdp_profile_secret:"
     const val PORT_FORWARD_SECRET_PREFIX = "pf-rule-secret-"
   }
 }

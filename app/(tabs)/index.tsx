@@ -16,6 +16,7 @@ import { ConnectModal } from '../../src/components/ConnectModal';
 import { NetworkingModeSwitch } from '../../src/components/NetworkingModeSwitch';
 import { NodeCard, cleanDnsName } from '../../src/components/NodeCard';
 import { PortForwardModal } from '../../src/components/PortForwardModal';
+import { RdpConnectModal } from '../../src/components/RdpConnectModal';
 import { SshKeyManagerModal } from '../../src/components/SshKeyManagerModal';
 import { TailnetSwitcherModal } from '../../src/components/TailnetSwitcherModal';
 import type {
@@ -28,6 +29,7 @@ import {
   usePortForwardStore,
 } from '../../src/state/portForwardStore';
 import { useSettingsStore } from '../../src/state/settingsStore';
+import { useRdpStore } from '../../src/state/rdpStore';
 import { useSftpStore } from '../../src/state/sftpStore';
 import { taildropActions } from '../../src/state/taildropStore';
 import { useTailscaleStore } from '../../src/state/tailscaleStore';
@@ -63,6 +65,7 @@ export default function NodesScreen() {
   const terminal = useTerminalStore();
   const settings = useSettingsStore();
   const sftp = useSftpStore();
+  const rdp = useRdpStore();
   const portForward = usePortForwardStore();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -71,6 +74,7 @@ export default function NodesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [pfModalOpen, setPfModalOpen] = useState(false);
   const [cmModalOpen, setCmModalOpen] = useState(false);
+  const [rdpModalOpen, setRdpModalOpen] = useState(false);
   const [kmModalOpen, setKmModalOpen] = useState(false);
   const kmDeferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -99,6 +103,12 @@ export default function NodesScreen() {
       setKmModalOpen(false);
     }
   }, [terminal.keyManagerOpen]);
+
+  useEffect(() => {
+    if (!rdp.connectModalOpen) {
+      setRdpModalOpen(false);
+    }
+  }, [rdp.connectModalOpen]);
 
   const activeTunnelCount = useMemo(
     () => getActiveTunnelCount(portForward.statuses),
@@ -271,6 +281,63 @@ export default function NodesScreen() {
     } catch {
       // Error is surfaced in terminal.lastError banner
     }
+  };
+
+  const handlePressDesktop = async (peer: TailscalePeer) => {
+    const dns = cleanDnsName(peer.dnsName).toLowerCase();
+    const ips = peer.tailscaleIPs.map((ip) => ip.toLowerCase());
+    const matchedRdp = rdp.profiles.find((prof) => {
+      const h = prof.host.trim().toLowerCase();
+      return (dns && h === dns) || ips.includes(h);
+    });
+    if (matchedRdp && matchedRdp.hasSavedPassword) {
+      try {
+        await rdp.openSession(
+          {
+            profileId: matchedRdp.id,
+            host: matchedRdp.host,
+            port: matchedRdp.port || 3389,
+            username: matchedRdp.username,
+            domain: matchedRdp.domain,
+            width: matchedRdp.width || 1280,
+            height: matchedRdp.height || 720,
+            scaleFactor: matchedRdp.scaleFactor ?? 100,
+            acceptUnknownCert: true,
+            standardSecurityFallback: matchedRdp.standardSecurityFallback ?? true,
+            legacyTlsFallback: matchedRdp.legacyTlsFallback ?? false,
+          },
+          matchedRdp.name,
+        );
+        router.navigate('/(tabs)/desktop');
+        return;
+      } catch {
+        // Fall through to modal if direct connect throws.
+      }
+    }
+
+    const matchedSsh = findMatchingProfile(peer);
+    const resolved = resolveNodeUsernameWithSource({
+      peer,
+      nodeUsernames: settings.nodeUsernames,
+      matchedProfile: matchedSsh,
+      defaultUsername: settings.defaultUsername,
+      peers: status.peers,
+    });
+    const preferred = resolvePreferredPeerHost(peer, settings.nodePreferredHosts, {
+      preferPhysical: false,
+    });
+    setRdpModalOpen(true);
+    rdp.openConnectModal(
+      matchedRdp
+        ? { profile: matchedRdp }
+        : {
+            host: preferred.host,
+            port: 3389,
+            username: resolved.username,
+            width: 1280,
+            height: 720,
+          },
+    );
   };
 
   const handlePressFiles = async (peer: TailscalePeer) => {
@@ -663,6 +730,7 @@ export default function NodesScreen() {
                 }
                 onPressSsh={handlePressSsh}
                 onQuickTailscaleSsh={handleQuickTailscaleSsh}
+                onPressDesktop={handlePressDesktop}
                 onPressFiles={handlePressFiles}
                 onPressTaildrop={handlePressTaildrop}
                 onPressForward={handlePressForward}
@@ -805,6 +873,23 @@ export default function NodesScreen() {
           setPfModalOpen(false);
           portForward.closeModal();
         }}
+      />
+
+      <RdpConnectModal
+        visible={rdpModalOpen && rdp.connectModalOpen}
+        prefill={rdp.connectModalPrefill}
+        profiles={rdp.profiles}
+        defaultUsername={settings.defaultUsername}
+        onClose={() => {
+          setRdpModalOpen(false);
+          rdp.closeConnectModal();
+        }}
+        onConnect={async (cfg, title) => {
+          await rdp.openSession(cfg, title);
+          router.navigate('/(tabs)/desktop');
+        }}
+        onSaveProfile={(prof, pw) => rdp.saveProfile(prof, pw)}
+        onDeleteProfile={(id) => rdp.deleteProfile(id)}
       />
     </SafeAreaView>
   );

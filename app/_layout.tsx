@@ -9,6 +9,9 @@ import {
   addPortForwardAuthPromptListener,
   addPortForwardHostKeyListener,
   addPortForwardStatusListener,
+  addRdpCertListener,
+  addRdpClipboardListener,
+  addRdpStateListener,
   addSftpAuthPromptListener,
   addSftpHostKeyListener,
   addSftpStateListener,
@@ -19,6 +22,7 @@ import {
   addTailscaleStatusListener,
 } from '../src/services/tsmaxCore';
 import { portForwardActions } from '../src/state/portForwardStore';
+import { rdpActions } from '../src/state/rdpStore';
 import { getSecurityState, securityActions } from '../src/state/securityStore';
 import { settingsActions } from '../src/state/settingsStore';
 import { sftpActions } from '../src/state/sftpStore';
@@ -65,6 +69,15 @@ export default function RootLayout() {
       addPortForwardHostKeyListener((event) => {
         portForwardActions.handleHostKeyEvent(event);
       }),
+      addRdpStateListener((event) => {
+        rdpActions.handleStateChanged(event);
+      }),
+      addRdpClipboardListener((event) => {
+        rdpActions.handleClipboard(event);
+      }),
+      addRdpCertListener((event) => {
+        rdpActions.handleCertEvent(event);
+      }),
       taildropActions.initListeners(),
     ];
 
@@ -86,6 +99,7 @@ export default function RootLayout() {
     tailscaleActions.init().catch(() => {});
     settingsActions.loadPreferences().catch(() => {});
     terminalActions.loadKeysAndProfiles().catch(() => {});
+    rdpActions.loadProfiles().catch(() => {});
     portForwardActions.loadRules().catch(() => {});
     portForwardActions.refreshActiveStatuses().catch(() => {});
     securityActions.loadSettings().catch(() => {});

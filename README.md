@@ -21,6 +21,10 @@
     - `SSH` / `Files` 入口在非 Tailscale 认证下自动优选物理 IP（并在卡片栏及 `Host` 下方提供一键切换芯片）。
     - 已采集到的物理 Endpoint 会持久化缓存在本地；对端节点 `tailscale logout` 或离线后仍会显示 `Cached` 物理 IP 以便直连。
   - 按节点自动记忆常用用户名、常用用户名快捷标签、Keepalive 与自动重连。
+- **内置远程桌面（RDP）**
+  - 基于纯 Go RDP 引擎（`casvisor/gordp`，无 CGo）直连 Tailnet 节点 `3389` 端口，支持 **Userspace 共存** 与 **System VPN** 双模式。
+  - 兼容 **Linux GNOME 46+ 原生远程桌面**（`gnome-remote-desktop`，CredSSP/NLA + `MS-RDPEGFX` 图形管线）、`xrdp` 与 Windows RDP。
+  - 支持触控板 / 直触双操作模式、双指缩放与滚动、横竖屏一键切换、动态分辨率（`MS-RDPEDISP`）、双向文本剪贴板、证书 SHA-256 指纹固定（TOFU）与加密凭据配置文件。
 - **SFTP 文件管理、端口转发与 Taildrop**
   - 内置 SFTP 远程目录浏览、文本编辑、上传/下载管理。
   - 本地到远程端口转发（Port Forward）规则保存与状态监控。

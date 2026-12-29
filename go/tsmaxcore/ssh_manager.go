@@ -34,6 +34,7 @@ var (
 	defaultManager *sshManager
 	phase2Callback Phase2EventCallback
 	phase3Callback Phase3EventCallback
+	rdpCallback    RdpEventCallback
 )
 
 // InitSSHManager initializes the global SSH manager with dataDir (for known_hosts.json),
@@ -47,6 +48,7 @@ func InitSSHManager(dataDir string, keys KeyStoreBridge, cb SSHEventCallback) er
 	prev := defaultManager
 	mgr.setPhase2Callback(phase2Callback)
 	mgr.setPhase3Callback(phase3Callback)
+	mgr.setRdpCallback(rdpCallback)
 	hasPhase3CB := phase3Callback != nil
 	defaultManager = mgr
 	managerMu.Unlock()
@@ -199,6 +201,10 @@ type sshManager struct {
 	pfMu    sync.RWMutex
 	pfRules map[string]*portForwardRule
 
+	rdpMu       sync.RWMutex
+	rdpCB       RdpEventCallback
+	rdpSessions map[string]*rdpSession
+
 	netMu       sync.Mutex
 	netTimer    *time.Timer
 	pendingIf   string
@@ -237,6 +243,7 @@ func newSSHManager(dataDir string, keys KeyStoreBridge, cb SSHEventCallback) (*s
 		sftpConns:            make(map[string]*sftpConn),
 		sftpTransfers:        make(map[string]*sftpTransfer),
 		pfRules:              make(map[string]*portForwardRule),
+		rdpSessions:          make(map[string]*rdpSession),
 		netSignalCh:          make(chan struct{}),
 		dialFunc:             defaultDialContext,
 		tcpDialTimeout:       defaultTCPDialTimeout,
@@ -390,6 +397,7 @@ func (m *sshManager) shutdown() {
 
 	m.disconnectAllSftp()
 	_ = m.stopAllPortForwards()
+	_ = m.rdpDisconnectAll()
 }
 
 func parseConnectConfig(configJSON string) (SSHConnectConfig, error) {

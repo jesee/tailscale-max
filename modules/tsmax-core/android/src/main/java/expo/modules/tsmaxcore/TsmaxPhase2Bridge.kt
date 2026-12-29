@@ -345,6 +345,8 @@ object TsmaxPhase2Bridge : Phase2EventCallback {
         .onFailure { Log.w(TAG, "cancelAllSftpTransfers failed: ${it.message}") }
       runCatching { disconnectAllSftpHook() }
         .onFailure { Log.w(TAG, "disconnectAllSftp failed: ${it.message}") }
+      runCatching { TsmaxRdpBridge.disconnectAllRdp() }
+        .onFailure { Log.w(TAG, "disconnectAllRdp failed: ${it.message}") }
     } finally {
       stoppingAllOnDisconnect.set(false)
     }

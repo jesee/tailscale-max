@@ -253,24 +253,29 @@ describe('Settings, Files, Layouts & Modal Resilience', () => {
       'onPortForwardStatusChanged',
       'onPortForwardAuthPrompt',
       'onPortForwardHostKeyEvent',
+      'onRdpStateChanged',
+      'onRdpClipboard',
+      'onRdpCertEvent',
       'onTaildropTransferProgress',
     ]);
 
     await unmount();
-    expect(mockRemove).toHaveBeenCalledTimes(12);
+    expect(mockRemove).toHaveBeenCalledTimes(15);
   });
 
-  it('TabsLayout declares the 4 Phase 1 tabs (Nodes, Terminal, Files, Settings)', async () => {
+  it('TabsLayout declares the 5 tabs (Nodes, Terminal, Desktop, Files, Settings)', async () => {
     await render(<TabsLayout />);
     expect(mockTabsScreens.map((s) => s.name)).toEqual([
       'index',
       'terminal',
+      'desktop',
       'files',
       'settings',
     ]);
     expect(mockTabsScreens.map((s) => s.options?.title)).toEqual([
       'Nodes',
       'Terminal',
+      'Desktop',
       'Files',
       'Settings',
     ]);

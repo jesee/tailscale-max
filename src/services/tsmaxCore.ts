@@ -15,7 +15,14 @@ import type {
   PortForwardHostKeyEvent,
   PortForwardRuleConfig,
   PortForwardStatus,
+  RdpCertEvent,
+  RdpClipboardEvent,
+  RdpConnectConfig,
+  RdpConnectionProfile,
+  RdpSessionTab,
+  RdpStateChangedEvent,
   SavedPortForwardRule,
+  ScreenOrientationMode,
   SecuritySettings,
   SftpAuthPromptEvent,
   SftpConnectConfig,
@@ -54,7 +61,16 @@ export type {
   PortForwardRuleConfig,
   PortForwardRuntimeState,
   PortForwardStatus,
+  RdpCertEvent,
+  RdpClipboardEvent,
+  RdpConnectConfig,
+  RdpConnectionProfile,
+  RdpInputMode,
+  RdpSessionState,
+  RdpSessionTab,
+  RdpStateChangedEvent,
   SavedPortForwardRule,
+  ScreenOrientationMode,
   SecuritySettings,
   SftpAuthPromptEvent,
   SftpConnectConfig,
@@ -84,7 +100,7 @@ export type {
   VpnBackendState,
 } from 'tsmax-core';
 
-export { TsmaxTerminalView } from 'tsmax-core';
+export { TsmaxTerminalView, TsmaxRdpView } from 'tsmax-core';
 
 export interface SshStateChangedEvent {
   sessionId: string;
@@ -212,6 +228,36 @@ interface NativeApi {
     passphrase: string,
     strategy: BackupImportStrategy,
   ): Promise<BackupImportResult | string>;
+  rdpConnect?(config: RdpConnectConfig): Promise<string>;
+  rdpDisconnect?(sessionId: string): Promise<void>;
+  rdpDisconnectAll?(): Promise<void>;
+  rdpGetSnapshot?(sessionId: string): Promise<RdpSessionTab | string>;
+  rdpSendMouseMove?(sessionId: string, x: number, y: number): Promise<void>;
+  rdpSendMouseButton?(
+    sessionId: string,
+    button: number,
+    down: boolean,
+    x: number,
+    y: number,
+  ): Promise<void>;
+  rdpSendMouseWheel?(sessionId: string, x: number, y: number, delta: number): Promise<void>;
+  rdpSendKeyScancode?(
+    sessionId: string,
+    code: number,
+    down: boolean,
+    extended: boolean,
+  ): Promise<void>;
+  rdpSendUnicodeText?(sessionId: string, text: string): Promise<void>;
+  rdpResize?(sessionId: string, width: number, height: number): Promise<void>;
+  rdpSetClipboard?(sessionId: string, text: string): Promise<void>;
+  rdpTrustCert?(hostPort: string, fingerprint: string): Promise<void>;
+  listRdpProfiles?(): Promise<RdpConnectionProfile[] | string>;
+  saveRdpProfile?(
+    profile: RdpConnectionProfile,
+    password?: string,
+  ): Promise<RdpConnectionProfile[] | string>;
+  deleteRdpProfile?(profileId: string): Promise<RdpConnectionProfile[] | string>;
+  setScreenOrientation?(orientation: ScreenOrientationMode): Promise<void>;
   addListener?: (eventName: string, listener: (event: any) => void) => EventSubscription;
 }
 
@@ -628,6 +674,133 @@ export async function importEncryptedBackupFromContent(
   return parseJsonIfNeeded<BackupImportResult>(result);
 }
 
+export async function rdpConnect(config: RdpConnectConfig): Promise<string> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpConnect !== 'function') {
+    throw new Error('Remote Desktop native module is unavailable in this build.');
+  }
+  return mod.rdpConnect(config);
+}
+
+export async function rdpDisconnect(sessionId: string): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpDisconnect !== 'function') return;
+  return mod.rdpDisconnect(sessionId);
+}
+
+export async function rdpDisconnectAll(): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpDisconnectAll !== 'function') return;
+  return mod.rdpDisconnectAll();
+}
+
+export async function rdpGetSnapshot(sessionId: string): Promise<RdpSessionTab> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpGetSnapshot !== 'function') {
+    throw new Error('Remote Desktop native module is unavailable in this build.');
+  }
+  const result = await mod.rdpGetSnapshot(sessionId);
+  return parseJsonIfNeeded<RdpSessionTab>(result);
+}
+
+export async function rdpSendMouseMove(sessionId: string, x: number, y: number): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpSendMouseMove !== 'function') return;
+  return mod.rdpSendMouseMove(sessionId, x, y);
+}
+
+export async function rdpSendMouseButton(
+  sessionId: string,
+  button: number,
+  down: boolean,
+  x: number,
+  y: number,
+): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpSendMouseButton !== 'function') return;
+  return mod.rdpSendMouseButton(sessionId, button, down, x, y);
+}
+
+export async function rdpSendMouseWheel(
+  sessionId: string,
+  x: number,
+  y: number,
+  delta: number,
+): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpSendMouseWheel !== 'function') return;
+  return mod.rdpSendMouseWheel(sessionId, x, y, delta);
+}
+
+export async function rdpSendKeyScancode(
+  sessionId: string,
+  code: number,
+  down: boolean,
+  extended: boolean,
+): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpSendKeyScancode !== 'function') return;
+  return mod.rdpSendKeyScancode(sessionId, code, down, extended);
+}
+
+export async function rdpSendUnicodeText(sessionId: string, text: string): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpSendUnicodeText !== 'function') return;
+  return mod.rdpSendUnicodeText(sessionId, text);
+}
+
+export async function rdpResize(
+  sessionId: string,
+  width: number,
+  height: number,
+): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpResize !== 'function') return;
+  return mod.rdpResize(sessionId, width, height);
+}
+
+export async function rdpSetClipboard(sessionId: string, text: string): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpSetClipboard !== 'function') return;
+  return mod.rdpSetClipboard(sessionId, text);
+}
+
+export async function rdpTrustCert(hostPort: string, fingerprint: string): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.rdpTrustCert !== 'function') return;
+  return mod.rdpTrustCert(hostPort, fingerprint);
+}
+
+export async function listRdpProfiles(): Promise<RdpConnectionProfile[]> {
+  const mod = getNativeModule();
+  if (typeof mod.listRdpProfiles !== 'function') return [];
+  const result = await mod.listRdpProfiles();
+  return parseJsonIfNeeded<RdpConnectionProfile[]>(result);
+}
+
+export async function saveRdpProfile(
+  profile: RdpConnectionProfile,
+  password?: string,
+): Promise<RdpConnectionProfile[]> {
+  const mod = getNativeModule();
+  if (typeof mod.saveRdpProfile !== 'function') return [];
+  const result = await mod.saveRdpProfile(profile, password);
+  return parseJsonIfNeeded<RdpConnectionProfile[]>(result);
+}
+
+export async function deleteRdpProfile(profileId: string): Promise<RdpConnectionProfile[]> {
+  const mod = getNativeModule();
+  if (typeof mod.deleteRdpProfile !== 'function') return [];
+  const result = await mod.deleteRdpProfile(profileId);
+  return parseJsonIfNeeded<RdpConnectionProfile[]>(result);
+}
+
+export async function setScreenOrientation(orientation: ScreenOrientationMode): Promise<void> {
+  const mod = getNativeModule();
+  if (typeof mod.setScreenOrientation !== 'function') return;
+  return mod.setScreenOrientation(orientation);
+}
+
 function subscribe<T>(eventName: string, handler: (payload: T) => void): EventSubscription {
   const pkg = TsmaxCorePkg as unknown as {
     addListener?: (event: string, listener: (payload: T) => void) => EventSubscription;
@@ -713,6 +886,24 @@ export function addTaildropTransferListener(
   handler: (event: TaildropTransferEvent) => void,
 ): EventSubscription {
   return subscribe<TaildropTransferEvent>('onTaildropTransferProgress', handler);
+}
+
+export function addRdpStateListener(
+  handler: (event: RdpStateChangedEvent) => void,
+): EventSubscription {
+  return subscribe<RdpStateChangedEvent>('onRdpStateChanged', handler);
+}
+
+export function addRdpClipboardListener(
+  handler: (event: RdpClipboardEvent) => void,
+): EventSubscription {
+  return subscribe<RdpClipboardEvent>('onRdpClipboard', handler);
+}
+
+export function addRdpCertListener(
+  handler: (event: RdpCertEvent) => void,
+): EventSubscription {
+  return subscribe<RdpCertEvent>('onRdpCertEvent', handler);
 }
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'not_required';

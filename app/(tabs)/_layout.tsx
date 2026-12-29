@@ -1,18 +1,23 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useRdpStore } from '../../src/state/rdpStore';
 import { colors } from '../../src/theme';
 
 export default function TabsLayout() {
+  const rdp = useRdpStore();
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-          borderTopWidth: 1,
-        },
+        tabBarStyle: rdp.fullscreen
+          ? { display: 'none' }
+          : {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+              borderTopWidth: 1,
+            },
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textDim,
         tabBarLabelStyle: {
@@ -42,6 +47,20 @@ export default function TabsLayout() {
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="terminal-outline"
+              size={size}
+              color={typeof color === 'string' ? color : undefined}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="desktop"
+        options={{
+          title: 'Desktop',
+          tabBarHideOnKeyboard: true,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons
+              name="desktop-outline"
               size={size}
               color={typeof color === 'string' ? color : undefined}
             />

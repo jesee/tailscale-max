@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -62,7 +63,10 @@ class TsmaxCoreModule : Module() {
       "onPortForwardStatusChanged",
       "onPortForwardAuthPrompt",
       "onPortForwardHostKeyEvent",
-      "onTaildropTransferProgress"
+      "onTaildropTransferProgress",
+      "onRdpStateChanged",
+      "onRdpClipboard",
+      "onRdpCertEvent"
     )
 
     OnCreate {
@@ -79,6 +83,9 @@ class TsmaxCoreModule : Module() {
       TsmaxPhase3Bridge.setModuleContext(context) { eventName, payload ->
         sendEvent(eventName, payload)
       }
+      TsmaxRdpBridge.setModuleContext(context) { eventName, payload ->
+        sendEvent(eventName, payload)
+      }
     }
 
     OnDestroy {
@@ -86,6 +93,7 @@ class TsmaxCoreModule : Module() {
       TsmaxSshManagerBridge.setModuleContext(null, null)
       TsmaxPhase2Bridge.setModuleContext(null, null)
       TsmaxPhase3Bridge.setModuleContext(null, null)
+      TsmaxRdpBridge.setModuleContext(null, null)
       appContext.reactContext?.let { TailscaleController.shutdown(it) }
       pendingVpnPermissionPromise?.resolve(false)
       pendingVpnPermissionPromise = null
@@ -1246,6 +1254,120 @@ class TsmaxCoreModule : Module() {
       }
     }
 
+    AsyncFunction("rdpConnect") Coroutine { configJson: String ->
+      val context = requireAndroidContext()
+      withContext(Dispatchers.IO) {
+        try {
+          TailscaleController.ensureInitialized(context)
+          TsmaxRdpBridge.connectRdp(configJson)
+        } catch (t: Throwable) {
+          rethrowCoded(t)
+        }
+      }
+    }
+
+    AsyncFunction("rdpDisconnect") Coroutine { sessionId: String ->
+      withContext(Dispatchers.IO) {
+        try {
+          TsmaxRdpBridge.disconnectRdp(sessionId)
+        } catch (t: Throwable) {
+          rethrowCoded(t)
+        }
+      }
+    }
+
+    AsyncFunction("rdpDisconnectAll") Coroutine { ->
+      withContext(Dispatchers.IO) {
+        try {
+          TsmaxRdpBridge.disconnectAllRdp()
+        } catch (t: Throwable) {
+          rethrowCoded(t)
+        }
+      }
+    }
+
+    AsyncFunction("rdpGetSnapshot") Coroutine { sessionId: String ->
+      withContext(Dispatchers.IO) {
+        try {
+          Tsmaxcore.rdpGetSnapshot(sessionId)
+        } catch (t: Throwable) {
+          rethrowCoded(t)
+        }
+      }
+    }
+
+    AsyncFunction("rdpSendMouseMove") Coroutine { sessionId: String, x: Int, y: Int ->
+      TsmaxRdpBridge.sendMouseMove(sessionId, x, y)
+    }
+
+    AsyncFunction("rdpSendMouseButton") Coroutine { sessionId: String, button: Int, down: Boolean, x: Int, y: Int ->
+      TsmaxRdpBridge.sendMouseButton(sessionId, button, down, x, y)
+    }
+
+    AsyncFunction("rdpSendMouseWheel") Coroutine { sessionId: String, x: Int, y: Int, delta: Int ->
+      TsmaxRdpBridge.sendMouseWheel(sessionId, x, y, delta)
+    }
+
+    AsyncFunction("rdpSendKeyScancode") Coroutine { sessionId: String, code: Int, down: Boolean, extended: Boolean ->
+      TsmaxRdpBridge.sendKeyScancode(sessionId, code, down, extended)
+    }
+
+    AsyncFunction("rdpSendUnicodeText") Coroutine { sessionId: String, text: String ->
+      TsmaxRdpBridge.sendUnicodeText(sessionId, text)
+    }
+
+    AsyncFunction("rdpResize") Coroutine { sessionId: String, width: Int, height: Int ->
+      TsmaxRdpBridge.resizeSession(sessionId, width, height)
+    }
+
+    AsyncFunction("rdpSetClipboard") Coroutine { sessionId: String, text: String ->
+      TsmaxRdpBridge.setClipboard(sessionId, text)
+    }
+
+    AsyncFunction("rdpTrustCert") Coroutine { hostPort: String, fingerprint: String ->
+      val context = requireAndroidContext()
+      withContext(Dispatchers.IO) {
+        try {
+          TailscaleController.ensureInitialized(context)
+          Tsmaxcore.rdpTrustCert(hostPort, fingerprint)
+        } catch (t: Throwable) {
+          rethrowCoded(t)
+        }
+      }
+    }
+
+    AsyncFunction("listRdpProfiles") Coroutine { ->
+      val context = requireAndroidContext()
+      withContext(Dispatchers.IO) {
+        TailscaleController.getSecureStore(context).listRdpProfilesJson()
+      }
+    }
+
+    AsyncFunction("saveRdpProfile") Coroutine { profileJson: String, password: String? ->
+      val context = requireAndroidContext()
+      withContext(Dispatchers.IO) {
+        TailscaleController.getSecureStore(context).saveRdpProfile(profileJson, password)
+      }
+    }
+
+    AsyncFunction("deleteRdpProfile") Coroutine { profileId: String ->
+      val context = requireAndroidContext()
+      withContext(Dispatchers.IO) {
+        TailscaleController.getSecureStore(context).deleteRdpProfile(profileId)
+      }
+    }
+
+    AsyncFunction("setScreenOrientation") Coroutine { orientation: String ->
+      withContext(Dispatchers.Main) {
+        val activity = appContext.currentActivity ?: return@withContext
+        activity.requestedOrientation = when (orientation.trim().lowercase()) {
+          "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          "auto" -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+          else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+      }
+    }
+
     View(TsmaxTerminalView::class) {
       Events(
         "onTerminalBell",
@@ -1272,6 +1394,26 @@ class TsmaxCoreModule : Module() {
 
       OnViewDestroys { view: TsmaxTerminalView ->
         unregisterTerminalViewRef(activeTerminalViews, view)
+      }
+    }
+
+    View(TsmaxRdpView::class) {
+      Events("onDesktopResolutionChanged")
+
+      Prop("sessionId") { view: TsmaxRdpView, sessionId: String? ->
+        view.setSessionId(sessionId)
+      }
+
+      Prop("inputMode") { view: TsmaxRdpView, inputMode: String? ->
+        view.setInputMode(inputMode)
+      }
+
+      Prop("keyboardRequestToken") { view: TsmaxRdpView, token: Int? ->
+        view.setKeyboardRequestToken(token ?: 0)
+      }
+
+      Prop("resetZoomToken") { view: TsmaxRdpView, token: Int? ->
+        view.setResetZoomToken(token ?: 0)
       }
     }
   }

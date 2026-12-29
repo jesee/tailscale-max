@@ -74,6 +74,23 @@ export {
   pickBackupFile,
   inspectEncryptedBackup,
   importEncryptedBackupFromContent,
+  rdpConnect,
+  rdpDisconnect,
+  rdpDisconnectAll,
+  rdpGetSnapshot,
+  rdpSendMouseMove,
+  rdpSendMouseButton,
+  rdpSendMouseWheel,
+  rdpSendKeyScancode,
+  rdpSendUnicodeText,
+  rdpResize,
+  rdpSetClipboard,
+  rdpTrustCert,
+  listRdpProfiles,
+  saveRdpProfile,
+  deleteRdpProfile,
+  setScreenOrientation,
   addListener,
 } from './src/TsmaxCoreModule';
 export { TsmaxTerminalView } from './src/TsmaxTerminalView';
+export { TsmaxRdpView } from './src/TsmaxRdpView';

@@ -438,6 +438,87 @@ export interface PickedSshKeyFile {
   content: string;
 }
 
+export type RdpSessionState = 'connecting' | 'connected' | 'disconnected' | 'error';
+
+export type RdpInputMode = 'trackpad' | 'touch';
+
+export type ScreenOrientationMode = 'portrait' | 'landscape' | 'auto';
+
+export interface RdpConnectConfig {
+  sessionId?: string;
+  profileId?: string;
+  host: string;
+  port: number;
+  username: string;
+  password?: string;
+  domain?: string;
+  width?: number;
+  height?: number;
+  scaleFactor?: number;
+  certFingerprint?: string;
+  acceptUnknownCert?: boolean;
+  standardSecurityFallback?: boolean;
+  legacyTlsFallback?: boolean;
+}
+
+export interface RdpConnectionProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  domain?: string;
+  width: number;
+  height: number;
+  scaleFactor?: number;
+  hasSavedPassword?: boolean;
+  standardSecurityFallback?: boolean;
+  legacyTlsFallback?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RdpSessionTab {
+  sessionId: string;
+  title: string;
+  host: string;
+  port: number;
+  username: string;
+  domain?: string;
+  width: number;
+  height: number;
+  state: RdpSessionState;
+  detail: string | null;
+  certFingerprint: string | null;
+}
+
+export interface RdpStateChangedEvent {
+  sessionId: string;
+  state: RdpSessionState;
+  detail: string | null;
+}
+
+export interface RdpClipboardEvent {
+  sessionId: string;
+  text: string;
+}
+
+export interface RdpCertEvent {
+  sessionId: string;
+  hostPort: string;
+  fingerprint: string;
+  status: string;
+}
+
+export interface TsmaxRdpViewProps {
+  sessionId: string | null;
+  inputMode?: RdpInputMode;
+  keyboardRequestToken?: number;
+  resetZoomToken?: number;
+  style?: StyleProp<ViewStyle>;
+  onDesktopResolutionChanged?: (event: { width: number; height: number }) => void;
+}
+
 export type TsmaxCoreModuleEvents = {
   onTailscaleStatusChanged: (status: TailscaleStatus) => void;
   onSshStateChanged: (event: SshStateChangedEvent) => void;
@@ -451,6 +532,9 @@ export type TsmaxCoreModuleEvents = {
   onPortForwardAuthPrompt: (event: PortForwardAuthPromptEvent) => void;
   onPortForwardHostKeyEvent: (event: PortForwardHostKeyEvent) => void;
   onTaildropTransferProgress: (event: TaildropTransferEvent) => void;
+  onRdpStateChanged: (event: RdpStateChangedEvent) => void;
+  onRdpClipboard: (event: RdpClipboardEvent) => void;
+  onRdpCertEvent: (event: RdpCertEvent) => void;
 };
 
 export interface TsmaxTerminalViewProps {

@@ -99,10 +99,12 @@ object TsmaxSshManagerBridge : SSHEventCallback {
     secureStore = store
     TsmaxPhase2Bridge.init(store)
     TsmaxPhase3Bridge.init(store)
+    TsmaxRdpBridge.init(store)
     if (initialized.compareAndSet(false, true)) {
       Tsmaxcore.initSSHManager(dataDir, store, this)
       Tsmaxcore.setPhase2EventCallback(TsmaxPhase2Bridge)
       Tsmaxcore.setPhase3EventCallback(TsmaxPhase3Bridge)
+      Tsmaxcore.setRdpEventCallback(TsmaxRdpBridge)
     }
   }
 

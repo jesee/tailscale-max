@@ -21,6 +21,10 @@
     - `SSH` and `Files` quick actions prefer the top physical IP for non-Tailscale auth modes (with 1-tap host quick-chips on node cards and inside connect modals).
     - Discovered physical endpoints are persisted locally per peer, so `Cached` physical IPs remain visible and selectable even after a remote machine runs `tailscale logout` or goes offline.
   - Per-node remembered usernames, recent username quick-chips, keepalive, and auto-reconnect.
+- **Built-In Remote Desktop (RDP)**
+  - Pure-Go RDP engine (`casvisor/gordp`, zero CGo) connecting directly to Tailnet nodes on port `3389` across both **Userspace (Coexist)** and **System VPN** modes.
+  - Compatible with **Linux GNOME 46+ Remote Desktop** (`gnome-remote-desktop`, CredSSP/NLA + `MS-RDPEGFX` graphics pipeline), `xrdp`, and Windows RDP.
+  - Features Trackpad/Touch input modes, pinch-to-zoom & two-finger scroll, landscape rotation toggle, dynamic resolution (`MS-RDPEDISP`), bidirectional text clipboard, TOFU SHA-256 certificate pinning, and encrypted saved desktop profiles.
 - **SFTP File Manager, Port Forwarding & Taildrop**
   - Built-in SFTP directory browser, text file editor, and upload/download transfer queue.
   - Local-to-remote SSH port forwarding rules and live tunnel status tracking.
@@ -32,7 +36,7 @@
 
 ```text
 tsmax/
-├── app/                     # Expo Router screens & tabs (Nodes / Terminal / Files / Settings)
+├── app/                     # Expo Router screens & tabs (Nodes / Terminal / Desktop / Files / Settings)
 ├── src/
 │   ├── components/          # UI components (NodeCard, ConnectModal, ShortcutBar, etc.)
 │   ├── hooks/               # Shortcut bar & keyboard overlap hooks

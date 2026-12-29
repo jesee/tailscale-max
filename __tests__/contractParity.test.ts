@@ -104,6 +104,28 @@ describe('tsmax-core static contract parity (TS <-> Kotlin <-> Go)', () => {
       expect(tsMethods).toContain(p3Method);
     }
 
+    // Built-in RDP Remote Desktop methods present
+    for (const rdpMethod of [
+      'rdpConnect',
+      'rdpDisconnect',
+      'rdpDisconnectAll',
+      'rdpGetSnapshot',
+      'rdpSendMouseMove',
+      'rdpSendMouseButton',
+      'rdpSendMouseWheel',
+      'rdpSendKeyScancode',
+      'rdpSendUnicodeText',
+      'rdpResize',
+      'rdpSetClipboard',
+      'rdpTrustCert',
+      'listRdpProfiles',
+      'saveRdpProfile',
+      'deleteRdpProfile',
+      'setScreenOrientation',
+    ]) {
+      expect(tsMethods).toContain(rdpMethod);
+    }
+
     // Verify modules/tsmax-core/index.ts and src/services/tsmaxCore.ts re-export every method
     const tsIndexSrc = readText('modules/tsmax-core/index.ts');
     const tsServiceSrc = readText('src/services/tsmaxCore.ts');
@@ -134,6 +156,9 @@ describe('tsmax-core static contract parity (TS <-> Kotlin <-> Go)', () => {
       'onPortForwardAuthPrompt',
       'onPortForwardHostKeyEvent',
       'onTaildropTransferProgress',
+      'onRdpStateChanged',
+      'onRdpClipboard',
+      'onRdpCertEvent',
     ]);
 
     // Verify Kotlin Expo module implements every TS method and emits every TS event (100% parity)
@@ -215,6 +240,19 @@ describe('tsmax-core static contract parity (TS <-> Kotlin <-> Go)', () => {
       'ValidateControlURL',
       'EncryptBackupBundle',
       'DecryptBackupBundle',
+      'SetRdpEventCallback',
+      'RdpConnect',
+      'RdpDisconnect',
+      'RdpDisconnectAll',
+      'RdpGetSnapshot',
+      'RdpSendMouseMove',
+      'RdpSendMouseButton',
+      'RdpSendMouseWheel',
+      'RdpSendKeyScancode',
+      'RdpSendUnicodeText',
+      'RdpResize',
+      'RdpSetClipboard',
+      'RdpTrustCert',
     ];
     for (const fn of expectedGoFuncs) {
       expect(goCombined).toMatch(new RegExp(`func\\s+${fn}\\s*\\(`));
@@ -234,6 +272,10 @@ describe('tsmax-core static contract parity (TS <-> Kotlin <-> Go)', () => {
       'OnPortForwardHostKeyEvent',
       'OnTaildropSendProgress',
       'OnTaildropReceiveProgress',
+      'OnRdpStateChanged',
+      'OnRdpFrame',
+      'OnRdpClipboard',
+      'OnRdpCertEvent',
     ];
     for (const cb of expectedCallbacks) {
       expect(goCombined).toMatch(new RegExp(`\\b${cb}\\s*\\(`));
